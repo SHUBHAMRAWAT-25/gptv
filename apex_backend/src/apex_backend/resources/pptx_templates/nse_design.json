@@ -1,0 +1,17 @@
+{
+  "_comment": "NSE Presentation Design Configuration - Based on NSE_AIML_Policy_SCOT_Approval_6862.pptx",
+  "apply_design_json": true,
+  "title_font": "Calibri",
+  "body_font": "Calibri",
+  "title_slide_title_pt": 44,
+  "title_slide_subtitle_pt": 22,
+  "content_title_pt": 28,
+  "content_body_pt": 17,
+  "content_bullet_pt": 17,
+  "title_color": "#003366",
+  "subtitle_color": "#0066CC",
+  "body_color": "#333333",
+  "accent_color": "#0066CC",
+  "content_title_bold": true,
+  "apply_to_user_template": false
+}

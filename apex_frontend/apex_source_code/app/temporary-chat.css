@@ -1,0 +1,22 @@
+/**
+ * Temporary (incognito) chat mode.
+ * Intentionally does NOT override the user's light/dark theme — only adds
+ * optional hooks. Previous rules forced light grays with !important and broke
+ * dark mode while temporary chat was on.
+ */
+
+html.temporary-chat-mode {
+  /* marker class only; theme tokens come from :root / .dark in globals.css */
+  color-scheme: inherit;
+}
+
+/* Ensure chat surfaces use theme background tokens (not hardcoded light fills) */
+html.temporary-chat-mode .chat-input-bg,
+html.temporary-chat-mode .chat-message-bg {
+  background-color: hsl(var(--background));
+}
+
+html.dark.temporary-chat-mode .chat-input-bg,
+html.dark.temporary-chat-mode .chat-message-bg {
+  background-color: hsl(var(--card));
+}

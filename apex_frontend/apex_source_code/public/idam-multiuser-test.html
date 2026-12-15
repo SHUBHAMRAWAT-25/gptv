@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>IDAM Multi-User Header Test</title>
+    <style>
+      body {
+        font-family: Arial, sans-serif;
+        max-width: 560px;
+        margin: 40px auto;
+        padding: 0 16px;
+        line-height: 1.4;
+      }
+      h1 {
+        font-size: 22px;
+        margin-bottom: 8px;
+      }
+      p {
+        margin-top: 0;
+        color: #444;
+      }
+      input,
+      button {
+        font-size: 16px;
+        padding: 10px 12px;
+      }
+      input {
+        width: 100%;
+        box-sizing: border-box;
+        margin: 8px 0 12px;
+      }
+      .row {
+        display: flex;
+        gap: 10px;
+      }
+      button {
+        cursor: pointer;
+      }
+      pre {
+        background: #f6f8fa;
+        border: 1px solid #ddd;
+        border-radius: 6px;
+        padding: 12px;
+        margin-top: 14px;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>IDAM Header Test</h1>
+    <p>
+      <strong>1)</strong> Continue sets an httpOnly cookie via <code>POST /api/dev/wfa-user</code> (dev / when
+      <code>WFA_DEV_IMPERSONATION=1</code>), then middleware injects <code>x-proxy-remote-user</code> on every request — same shape as Akamai WFA.
+      <strong>2)</strong> API probes below call <code>/api/user</code> and <code>/api/user/validation</code> <em>without</em> manual headers, to prove that path.
+    </p>
+
+    <label for="username">Username</label>
+    <input id="username" type="text" placeholder="e.g. john.doe" />
+
+    <div class="row">
+      <button id="continueBtn" type="button">Continue</button>
+      <button id="openAppBtn" type="button">Open App</button>
+    </div>
+
+    <pre id="result">Waiting for input...</pre>
+
+    <script>
+      const usernameInput = document.getElementById("username");
+      const continueBtn = document.getElementById("continueBtn");
+      const openAppBtn = document.getElementById("openAppBtn");
+      const result = document.getElementById("result");
+
+      async function safeReadBody(response) {
+        const contentType = (response.headers.get("content-type") || "").toLowerCase();
+        const raw = await response.text();
+        if (!raw) {
+          return { parsed: null, raw: "" };
+        }
+        if (contentType.includes("application/json")) {
+          try {
+            return { parsed: JSON.parse(raw), raw };
+          } catch {
+            return { parsed: null, raw };
+          }
+        }
+        try {
+          return { parsed: JSON.parse(raw), raw };
+        } catch {
+          return { parsed: null, raw };
+        }
+      }
+
+      async function runTest() {
+        const username = (usernameInput.value || "").trim();
+        if (!username) {
+          result.textContent = "Please enter a username.";
+          return;
+        }
+
+        sessionStorage.setItem("idam_test_username", username);
+        localStorage.setItem("idam_test_username", username);
+
+        try {
+          const cookieRes = await fetch("/api/dev/wfa-user", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ username: username })
+          });
+          const cookieBody = await safeReadBody(cookieRes);
+
+          if (!cookieRes.ok) {
+            result.textContent = JSON.stringify(
+              {
+                step: "POST /api/dev/wfa-user",
+                hint:
+                  cookieRes.status === 403
+                    ? "Enable dev mode or set WFA_DEV_IMPERSONATION=1 in .env.local"
+                    : "Check username format",
+                status: cookieRes.status,
+                body: cookieBody.parsed ?? cookieBody.raw
+              },
+              null,
+              2
+            );
+            return;
+          }
+
+          // No x-proxy-remote-user on these requests — middleware must inject from cookie (Akamai-like).
+          const userRes = await fetch("/api/user", { method: "GET", cache: "no-store" });
+          const userBody = await safeReadBody(userRes);
+
+          const validationRes = await fetch("/api/user/validation", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ input_string: username }),
+            cache: "no-store"
+          });
+          const validationBody = await safeReadBody(validationRes);
+
+          result.textContent = JSON.stringify(
+            {
+              wfaCookie: cookieBody.parsed,
+              note: "GET /api/user and POST /api/user/validation sent without X-Proxy-Remote-User header",
+              apiUser: {
+                status: userRes.status,
+                ok: userRes.ok,
+                contentType: userRes.headers.get("content-type"),
+                data: userBody.parsed,
+                raw: userBody.parsed ? undefined : userBody.raw
+              },
+              apiUserValidation: {
+                status: validationRes.status,
+                ok: validationRes.ok,
+                contentType: validationRes.headers.get("content-type"),
+                data: validationBody.parsed,
+                raw: validationBody.parsed ? undefined : validationBody.raw
+              }
+            },
+            null,
+            2
+          );
+        } catch (error) {
+          result.textContent = "Request failed: " + (error && error.message ? error.message : String(error));
+        }
+      }
+
+      continueBtn.addEventListener("click", runTest);
+      usernameInput.addEventListener("keydown", function (event) {
+        if (event.key === "Enter") {
+          runTest();
+        }
+      });
+      openAppBtn.addEventListener("click", function () {
+        window.location.href = "/";
+      });
+    </script>
+  </body>
+</html>

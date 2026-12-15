@@ -1,0 +1,395 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Local Roboto font - using @font-face instead of Google Fonts CDN */
+@font-face {
+  font-family: 'Roboto';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/roboto-bold.ttf') format('truetype');
+}
+
+/* Local Inter font - using @font-face instead of Google Fonts CDN */
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('/fonts/inter-regular.ttf') format('truetype');
+}
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('/fonts/inter-medium.ttf') format('truetype');
+}
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('/fonts/inter-semibold.ttf') format('truetype');
+}
+
+@font-face {
+  font-family: 'Inter';
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url('/fonts/inter-bold.ttf') format('truetype');
+}
+
+@layer base {
+  :root {
+    --background: 0 0% 100%;
+    --foreground: 240 10% 10%;
+
+    --card: 0 0% 100%;
+    --card-foreground: 240 10% 10%;
+
+    --popover: 0 0% 100%;
+    --popover-foreground: 240 10% 10%;
+
+    --primary: 249 45% 34%;
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 240 5% 96%;
+    --secondary-foreground: 240 10% 10%;
+
+    --muted: 0 0% 100%;
+    --muted-foreground: 240 4% 46%;
+
+    --accent: 249 45% 34%;
+    --accent-foreground: 0 0% 100%;
+
+    --destructive: 0 84% 60%;
+    --destructive-foreground: 0 0% 100%;
+
+    --border: 240 6% 90%;
+    --input: 240 6% 90%;
+    --ring: 249 45% 34%;
+
+    --radius: 0.75rem;
+
+    /* Custom tokens
+       Sidebar width scales by CSS viewport (not physical inches):
+       - ≤1439px: 13" laptops, 14" at 150% scaling (~1280–1366)
+       - 1440–1679px: 14" laptops, 1080p at 125% (~1512–1536)
+       - 1680–1919px: 15–16" laptops
+       - ≥1920px: large monitors (original 280px) */
+    --sidebar-width: 240px;
+    --sidebar-collapsed-width: 0px;
+    --header-offset: 180px;
+
+    /* Feature pills + grid button — compact on laptops, original size on large monitors */
+    --feature-pill-h: 2.5rem;
+    --feature-pill-circle: 1.75rem;
+    --feature-grid-btn: 2.25rem;
+    --feature-pill-font: 0.75rem;
+    --features-panel-max: min(36vh, calc(100dvh - var(--header-offset) - 12rem));
+
+    --sidebar-background: 0 0% 100%;
+    --sidebar-foreground: 240 10% 10%;
+    --sidebar-primary: 249 45% 34%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 249 45% 96%;
+    --sidebar-accent-foreground: 249 45% 40%;
+    --sidebar-border: 240 6% 92%;
+    --sidebar-ring: 249 45% 34%;
+
+    /* Feature card colors */
+    --feature-purple: 249 45% 34%;
+    --feature-purple-light: 249 45% 96%;
+    --feature-orange: 25 95% 53%;
+    --feature-orange-light: 25 95% 95%;
+    --feature-blue: 217 91% 60%;
+    --feature-blue-light: 217 91% 95%;
+    --feature-pink: 330 81% 60%;
+    --feature-pink-light: 330 81% 95%;
+
+    /* Status colors */
+    --online: 142 76% 36%;
+    --online-light: 142 76% 90%;
+    --offline: 0 84% 60%;
+    --offline-light: 0 84% 95%;
+
+    /* Shadows */
+    --shadow-sm: 0 1px 2px 0 hsl(0 0% 0% / 0.05);
+    --shadow-md: 0 4px 6px -1px hsl(0 0% 0% / 0.1), 0 2px 4px -2px hsl(0 0% 0% / 0.1);
+    --shadow-lg: 0 10px 15px -3px hsl(0 0% 0% / 0.1), 0 4px 6px -4px hsl(0 0% 0% / 0.1);
+
+    /* Space reserved for the fixed chat composer — updated at runtime */
+    --composer-offset: 12rem;
+  }
+
+  .dark {
+    --background: 240 10% 4%;
+    --foreground: 0 0% 95%;
+
+    --card: 240 10% 6%;
+    --card-foreground: 0 0% 95%;
+
+    --popover: 240 10% 6%;
+    --popover-foreground: 0 0% 95%;
+
+    --primary: 249 45% 40%;
+    --primary-foreground: 0 0% 100%;
+
+    --secondary: 240 5% 15%;
+    --secondary-foreground: 0 0% 95%;
+
+    --muted: 0 0% 0%;
+    --muted-foreground: 240 4% 65%;
+
+    --accent: 249 45% 40%;
+    --accent-foreground: 0 0% 100%;
+
+    --destructive: 0 62% 30%;
+    --destructive-foreground: 0 0% 95%;
+
+    --border: 240 5% 18%;
+    --input: 240 5% 18%;
+    --ring: 249 45% 40%;
+
+    --sidebar-background: 240 10% 6%;
+    --sidebar-foreground: 0 0% 95%;
+    --sidebar-primary: 249 45% 40%;
+    --sidebar-primary-foreground: 0 0% 100%;
+    --sidebar-accent: 249 45% 15%;
+    --sidebar-accent-foreground: 249 45% 80%;
+    --sidebar-border: 240 5% 18%;
+    --sidebar-ring: 249 45% 40%;
+  }
+}
+
+@media (min-width: 1440px) {
+  :root {
+    --sidebar-width: 256px;
+    --feature-pill-h: 2.75rem;
+    --feature-pill-circle: 2rem;
+    --feature-grid-btn: 2.5rem;
+    --feature-pill-font: 0.8125rem;
+  }
+}
+
+@media (min-width: 1680px) {
+  :root {
+    --sidebar-width: 280px;
+  }
+}
+
+@media (min-width: 1920px) {
+  :root {
+    --sidebar-width: 300px;
+    --feature-pill-h: 3.25rem;
+    --feature-pill-circle: 2.25rem;
+    --feature-grid-btn: 2.75rem;
+    --feature-pill-font: 0.875rem;
+  }
+}
+
+@media (min-width: 1920px) and (min-height: 1100px) {
+  :root {
+    --feature-pill-h: 3.5rem;
+    --feature-pill-circle: 2.5rem;
+    --feature-grid-btn: 3rem;
+  }
+}
+
+/* 15" 1080p and similar laptop viewports (browser chrome ~900–960px tall) */
+@media (max-height: 960px) {
+  :root {
+    --feature-pill-h: 2.5rem;
+    --feature-pill-circle: 1.75rem;
+    --feature-grid-btn: 2.25rem;
+    --feature-pill-font: 0.75rem;
+    --features-panel-max: min(32vh, calc(100dvh - var(--header-offset) - 11.5rem));
+  }
+}
+
+@media (max-height: 700px) {
+  :root {
+    --header-offset: 148px;
+    --composer-offset: 9.5rem;
+    --feature-pill-h: 2.25rem;
+    --feature-pill-circle: 1.5rem;
+    --feature-grid-btn: 2rem;
+    --features-panel-max: min(28vh, calc(100dvh - var(--header-offset) - 10.5rem));
+  }
+}
+
+@layer base {
+  * {
+    @apply border-border;
+  }
+
+  html {
+    overflow-x: hidden;
+    max-width: 100%;
+  }
+
+  body {
+    @apply bg-background text-foreground font-sans antialiased;
+    font-family: 'Inter', sans-serif;
+    overflow-x: hidden;
+    max-width: 100%;
+  }
+}
+
+@layer components {
+  /**
+   * Assistant chat markdown: avoid fragmented lines (comma/paren on their own line)
+   * and broken list alignment from list-inside + loose list paragraphs.
+   */
+  .chat-markdown {
+    word-break: normal;
+    overflow-wrap: break-word;
+    overflow-x: auto;
+    max-width: 100%;
+  }
+  .chat-markdown p,
+  .chat-markdown li,
+  .chat-markdown blockquote {
+    word-break: normal;
+    overflow-wrap: break-word;
+  }
+  /* Inline code only — fenced blocks use SyntaxHighlighter (do not force wrapping here) */
+  .chat-markdown p code,
+  .chat-markdown li code,
+  .chat-markdown td code,
+  .chat-markdown th code,
+  .chat-markdown blockquote code {
+    word-break: normal;
+    overflow-wrap: break-word;
+    white-space: pre-wrap;
+  }
+
+  .chat-markdown table {
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .chat-markdown th,
+  .chat-markdown td {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    hyphens: auto;
+  }
+
+  /* Shared app chrome — pages keep content below the measured header */
+  .app-shell {
+    min-height: 100dvh;
+    overflow-x: hidden;
+    background-color: hsl(var(--background));
+  }
+
+  .app-main {
+    min-width: 0;
+    padding-top: var(--header-offset);
+    transition: margin-left 300ms, padding-top 300ms;
+  }
+
+  .app-main-fill {
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    overflow: hidden;
+  }
+}
+
+/* Ticker animation - scroll from right to left */
+@keyframes scroll {
+  0% {
+    transform: translateX(100%);
+  }
+  100% {
+    transform: translateX(-100%);
+  }
+}
+
+/* Ensure animation starts immediately */
+.animate-scroll {
+  animation-name: scroll;
+  animation-duration: 30s;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  animation-fill-mode: forwards;
+  animation-delay: 0s;
+}
+
+@layer utilities {
+  .scrollbar-thin {
+    scrollbar-width: thin;
+    scrollbar-color: hsl(var(--border)) transparent;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar {
+    width: 6px;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar-thumb {
+    background-color: hsl(var(--border));
+    border-radius: 3px;
+  }
+
+  .scrollbar-hide {
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+  }
+
+  .scrollbar-hide::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Prevent horizontal overflow at the root level */
+  .overflow-x-clip {
+    overflow-x: clip;
+  }
+
+  /* Fluid text that scales smoothly across screen sizes */
+  .text-fluid-sm {
+    font-size: clamp(0.75rem, 1.2vw, 0.875rem);
+  }
+  .text-fluid-base {
+    font-size: clamp(0.875rem, 1.4vw, 1rem);
+  }
+
+  /* Shared responsive content column — scales from 13" laptops to large monitors */
+  .content-container {
+    width: 100%;
+    max-width: min(1100px, 100%);
+    margin-inline: auto;
+    min-width: 0;
+  }
+  /*
+    Nest Hub and similar widths (content area under ~1100px) have no leftover
+    space to center, so the greeting and input sit flush on the sidebar.
+    Keep the same ~88px side gap a 14" laptop gets from the 1100px cap.
+    At 1512px and up the cap already produces that gap, so this does not move it.
+  */
+  @media (min-width: 1200px) {
+    .content-container {
+      max-width: min(1100px, calc(100% - 11rem));
+    }
+  }
+  /* All-features panel: never overflow the viewport; list scrolls inside */
+  .features-list-panel {
+    max-height: var(--features-panel-max);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+}
+
+/* During sidebar drag, skip width transition for responsive resize */
+html.sidebar-is-resizing aside.fixed.left-0.top-0.z-40 {
+  transition-property: transform;
+}

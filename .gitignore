@@ -1,0 +1,58 @@
+# Secrets and environment
+.env
+.env.*
+*.env
+*.env.*
+llm.env*
+
+# Scripts, output, containers, project config kept local
+*.sh
+*.bat
+*.out
+*.toml
+Dockerfile*
+docker-compose*
+.dockerignore
+.github/
+
+# Python / Node
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+node_modules/
+.next/
+*.tsbuildinfo
+
+# Databases, caches, logs
+*.db
+*.sqlite*
+.cache/
+.slide_cache/
+artifact_cache/
+ppt_test_output/
+logs/
+*.log
+
+# Local dummy data for episodic memory
+apex_backend/scripts/episodic_memory/*
+!apex_backend/scripts/episodic_memory/02_oracle_schema.sql
+local_sqlite_store.py
+
+# Old copies and archives
+*_bk.*
+*_bk[0-9]*
+*_bk_.*
+*-bk.*
+*_old.*
+*.bk
+*.backup
+*.zip
+apex_frontend/apex_source_code/scratch/
+
+# Junk and local documents
+.DS_Store
+*Zone.Identifier
+/docs/
+marketplace_skill_upload_import_summary.docx

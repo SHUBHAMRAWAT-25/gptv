@@ -1,0 +1,14 @@
+{
+  "apex": {
+    "template": "base.pptx",
+    "design": "design.json"
+  },
+  "nse": {
+    "template": "nse_base.pptx",
+    "design": "nse_design.json"
+  },
+  "sebi": {
+    "template": "sebi_base.pptx",
+    "design": "sebi_design.json"
+  }
+}

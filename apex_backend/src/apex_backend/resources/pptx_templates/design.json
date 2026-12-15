@@ -1,0 +1,17 @@
+{
+  "_comment": "Set apply_design_json to false to use ONLY your base.pptx / PPT_TEMPLATE_PATH look (masters, fonts, colors) with no JSON overlay. Put your corporate deck at pptx_templates/base.pptx or set PPT_TEMPLATE_PATH.",
+  "apply_design_json": false,
+  "title_font": "Calibri",
+  "body_font": "Calibri",
+  "title_slide_title_pt": 40,
+  "title_slide_subtitle_pt": 22,
+  "content_title_pt": 28,
+  "content_body_pt": 17,
+  "content_bullet_pt": 17,
+  "title_color": "#392D7D",
+  "subtitle_color": "#555555",
+  "body_color": "#333333",
+  "accent_color": "#E86E25",
+  "content_title_bold": true,
+  "apply_to_user_template": false
+}

@@ -1,0 +1,257 @@
+# Apex UI Configuration
+# This file contains all configurable parameters for the apex-ui application
+# Environment variables take precedence over these defaults
+
+# ============================================================================
+# API Configuration
+# ============================================================================
+
+api:
+  # Backend API base URL
+  # Priority: NEXT_PUBLIC_BACKEND_URL > NEXT_PUBLIC_API_BASE_URL > GET_TOKEN_URL > default
+  base_url: "http://127.0.0.1:9010"
+  
+  # Health check configuration
+  health_check:
+    # Timeout in milliseconds for health check requests
+    timeout: 15000
+    # Interval in milliseconds between health checks
+    check_interval: 30000
+    # Maximum time to wait for initial health check
+    initial_timeout: 10000
+
+# ============================================================================
+# Session Configuration
+# ============================================================================
+
+session:
+  # Session ID storage key in localStorage
+  storage_key: "session_id"
+  # Session timeout in minutes (0 = no timeout)
+  timeout_minutes: 60
+  # Maximum number of messages per session
+  max_messages: 20
+
+# ============================================================================
+# Chat Configuration
+# ============================================================================
+
+chat:
+  # Maximum number of characters allowed in a message
+  max_characters: 81920
+  # Maximum number of files that can be attached per message
+  max_attachments: 5
+  # Maximum file size in bytes (50 MB)
+  max_file_size: 500000000
+  # File upload timeout in milliseconds
+  upload_timeout: 60000
+  # Stream polling interval in milliseconds
+  stream_poll_interval: 2000
+  # Maximum stream polling duration in milliseconds (15 minutes)
+  max_poll_duration: 900000
+  # Default conversation name
+  default_conversation_name: "New Chat"
+  # Preview text length for chat list
+  preview_length: 100
+
+# ============================================================================
+# Assistant Modes Configuration
+# ============================================================================
+
+assistant_modes:
+  # Email Assistant
+  email_assistant:
+    enabled: true
+    hint: "CONTROL_KEY-dialog_002|tone-Formal|style-Concise|attributes-Clarity,Organization,Professionalism|purpose-Informational/Update|audience-Colleague/Peer|format-Text-only"
+    allowed_file_types:
+      - ".eml"
+      - ".msg"
+    description: "Assistant to help you write emails"
+  
+  # Image Summary
+  image_summary:
+    enabled: true
+    hint: "image summary"
+    allowed_file_types:
+      - ".png"
+      - ".jpeg"
+      - ".jpg"
+      - ".webp"
+      - ".gif"
+    description: "Extract information from images"
+  
+  # PDF Summary
+  pdf_summary:
+    enabled: true
+    hint: "pdf summary"
+    allowed_file_types:
+      - ".pdf"
+    description: "Summarize PDF documents"
+  
+  # Code Debugger
+  code_debugger:
+    enabled: true
+    hint: "code debugger"
+    prepend_instruction: "Act like you are a senior developer and debug this code"
+    description: "Debug and fix code issues"
+  
+  # Meeting Notes
+  meeting_notes:
+    enabled: true
+    hint: "CONTROL_KEY-mom|request_type-bubble"
+    allowed_file_types:
+      - ".txt"
+      - ".docx"
+      - ".pdf"
+      - ".doc"
+      - ".vtt"
+      - ".srt"
+    description: "Summarize and organize meeting notes"
+  
+  # Presentation
+  presentation:
+    enabled: true
+    wizard_enabled: true
+    hint: "presentation"
+    description: "Create a PowerPoint from your topic or uploads"
+  
+  # Deep Research
+  deep_research:
+    enabled: true
+    hint: "deep research"
+    description: "Multi-phase research with tools"
+
+# ============================================================================
+# UI Configuration
+# ============================================================================
+
+ui:
+  # Sidebar configuration
+  sidebar:
+    # Width in pixels
+    width: 280
+    # Animation duration in milliseconds
+    animation_duration: 300
+  
+  # Header configuration
+  header:
+    # Height in pixels
+    height: 52
+    # Animation duration in milliseconds
+    animation_duration: 300
+  
+  # Chat area configuration
+  chat_area:
+    # Scroll button position offset from bottom in pixels
+    scroll_button_offset: 48
+    # Hysteresis threshold for header collapse in pixels
+    collapse_threshold: 120
+    # Hysteresis threshold for header expand in pixels
+    expand_threshold: 16
+  
+  # Welcome screen configuration
+  welcome_screen:
+    # Top padding when header is visible in pixels
+    header_visible_padding: 180
+    # Top padding when header is hidden in pixels
+    header_hidden_padding: 0
+
+# ============================================================================
+# Theme Configuration
+# ============================================================================
+
+theme:
+  # Default theme: 'light' or 'dark'
+  default: "light"
+  # Enable system theme detection
+  enable_system: true
+  # Theme storage key in localStorage
+  storage_key: "theme"
+
+# ============================================================================
+# Tour/Guide Configuration
+# ============================================================================
+
+tour:
+  # Enable tour on first visit
+  enabled: true
+  # Storage key for tour completion status
+  storage_key: "apex_tour_completed"
+  # Tour steps configuration
+  steps:
+    - id: "tour-nse-gpt-card"
+      title: "NSE GPT"
+      description: "Main AI assistant for intelligent conversations"
+    - id: "tour-image-summary-card"
+      title: "Image Summary"
+      description: "Extract text and data from images using OCR"
+    - id: "tour-helpdesk-chatbot-card"
+      title: "Helpdesk Chatbot"
+      description: "NSE circulars and policy Q&A via APEX helpdesk service"
+    - id: "tour-marketplace-card"
+      title: "Marketplace"
+      description: "Discover and download approved AI agent YAML workflows"
+
+# ============================================================================
+# Logging Configuration
+# ============================================================================
+
+logging:
+  # Enable verbose logging
+  verbose: false
+  # Log level: 'debug', 'info', 'warn', 'error'
+  level: "info"
+  # Maximum log entries to keep in memory
+  max_entries: 1000
+
+# ============================================================================
+# Feature Flags
+# ============================================================================
+
+features:
+  # Enable chat history persistence
+  chat_history: true
+  # Enable file upload feature
+  file_upload: true
+  # Enable follow-up questions
+  follow_up_questions: true
+  # Enable summary generation
+  summary_generation: true
+  # Enable message editing
+  message_editing: true
+  # Enable chat regeneration
+  chat_regeneration: true
+  # Enable export functionality
+  export_enabled: true
+
+# ============================================================================
+# Security Configuration
+# ============================================================================
+
+security:
+  # JWT token expiration time in seconds
+  jwt_expiration: 3600
+  # JWT clock tolerance in seconds
+  jwt_clock_tolerance: 90
+  # Enable JWT bypass (development only)
+  jwt_bypass: false
+  # Enable CSP (Content Security Policy)
+  csp_enabled: true
+  # Enable X-Frame-Options header
+  x_frame_options: "DENY"
+  # Enable X-Content-Type-Options header
+  x_content_type_options: "nosniff"
+  # Referrer policy
+  referrer_policy: "strict-origin-when-cross-origin"
+
+# ============================================================================
+# Accessibility Configuration
+# ============================================================================
+
+accessibility:
+  # Enable keyboard navigation
+  keyboard_navigation: true
+  # Enable screen reader support
+  screen_reader: true
+  # Focus management for modals
+  modal_focus: true

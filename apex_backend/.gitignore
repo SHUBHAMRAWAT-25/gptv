@@ -1,0 +1,31 @@
+__pycache__/
+*.py[cod]
+*$py.class
+.Python
+*.so
+.venv/
+venv/
+venv/
+env/
+.env
+llm.env
+*.log
+.DS_Store
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+dist/
+build/
+*.egg-info/
+
+# Generated / local runtime
+apex_ppt/.slide_cache/
+ppt_test_output/
+apex_backend/logs/
+_archive/**/__pycache__/
+
+# IDE
+.idea/
+.vscode/

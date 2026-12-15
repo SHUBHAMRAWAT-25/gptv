@@ -1,0 +1,32 @@
+/* CSS variables for WelcomeScreen component */
+:root {
+  --feature-pill-h: 36px;
+  --feature-pill-circle: 24px;
+  --feature-pill-font: 14px;
+  --feature-grid-btn: 32px;
+}
+
+/* Dark mode overrides */
+.dark {
+  --feature-pill-h: 36px;
+  --feature-pill-circle: 24px;
+  --feature-pill-font: 14px;
+  --feature-grid-btn: 32px;
+}
+
+/* Responsive adjustments for larger screens */
+@media (min-width: 1680px) {
+  :root {
+    --feature-pill-h: 40px;
+    --feature-pill-circle: 28px;
+    --feature-pill-font: 15px;
+  }
+}
+
+@media (min-width: 1920px) {
+  :root {
+    --feature-pill-h: 44px;
+    --feature-pill-circle: 32px;
+    --feature-pill-font: 16px;
+  }
+}
