@@ -53,10 +53,20 @@ def get_enabled_tools(store: FileStore) -> List[ToolDef]:
             enabled.append(t)
         elif t.category == "email" and store.email_files:
             enabled.append(t)
+        elif t.category == "memory" and _past_conversation_search_available():
+            enabled.append(t)
     # Tools from MCP connectors the current user added (set per chat turn by routes_chat).
     if not mcp_off:
         enabled.extend((getattr(store, "remote_mcp_tools", None) or {}).values())
     return enabled
+
+def _past_conversation_search_available() -> bool:
+    """True when chat.memory_integration bound the past-conversation search for this turn."""
+    try:
+        from apex_backend.episodic_memory import turn_search
+        return turn_search.available()
+    except Exception:
+        return False
 
 def run_tool(name: str, args: Dict, store: FileStore) -> str:
     """Execute a tool by name."""

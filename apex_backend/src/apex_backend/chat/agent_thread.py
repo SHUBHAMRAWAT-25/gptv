@@ -56,6 +56,7 @@ logger = get_logger("apex.routes_chat")
 _CONTENT_ANALYSIS_TOOL_CATEGORIES = {"pdf", "excel", "word", "csv", "html", "code"}
 
 from apex_backend.chat.memory_integration import (
+    _bind_past_conversation_search,
     _build_memory_context_sync,
     _ingest_turn_sync,
 )
@@ -85,6 +86,7 @@ def _run_agent_thread(
     q,
     req_id: str = "-",
     inflight_login_id: str = "",
+    profile_access: bool = False,
 ):
     """Execute run_agent (blocking) in a background thread, pushing SSE events into `q`."""
     # Organisation policy: every event of this turn (streamed tokens, final answer, thinking,
@@ -198,6 +200,7 @@ def _run_agent_thread(
                 login_id=instruction.login_id,
                 query_text=user_query,
                 exclude_conversation_id=tid,
+                include_profile=profile_access,
             )
             _memory_retrieval_ms = int((time.time() - _memory_retrieval_start) * 1000)
         else:
@@ -245,6 +248,15 @@ def _run_agent_thread(
                 tid,
                 _memory_retrieval_ms,
             )
+
+        # Past-conversation search (search_past_conversations): offered to the
+        # model for this turn only, for a verified user, outside temporary chat.
+        _past_search_token = _bind_past_conversation_search(
+            login_id=instruction.login_id,
+            conversation_id=tid,
+            profile_access=profile_access,
+            temporary_chat=bool(instruction.temporary_chat or redis_store.is_temporary_chat_mode()),
+        )
 
         # Log feature access for Helpdesk QA
         if _instruction_is_helpdesk_rag(instruction):
@@ -877,6 +889,7 @@ def _run_agent_thread(
                     has_unanalyzed_attachments=_has_unanalyzed_attachments,
                     confidence=_turn_confidence,
                     temporary_chat=instruction.temporary_chat or redis_store.is_temporary_chat_mode(),
+                    update_profile=profile_access,
                 )
             except Exception as exc:
                 logger.error(
@@ -915,6 +928,9 @@ def _run_agent_thread(
         except Exception as rel_exc:
             logger.warning("[APEX chat] inflight slot release failed: %s", rel_exc)
         stop_sse_heartbeat.set()
+        if locals().get("_past_search_token") is not None:
+            from apex_backend.episodic_memory import turn_search
+            turn_search.unbind(locals()["_past_search_token"])
         reset_apex_turn(_turn_token)
         request_id_var.reset(token)
         logger.info("[APEX chat] thread done, sending SSE done")

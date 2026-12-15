@@ -144,6 +144,53 @@ def _jwt_allows_chat_stream_read(
     return False
 
 
+def _production_env() -> bool:
+    """Same production detection as jwt_auth.get_jwt_secret."""
+    return os.environ.get("APEX_ENV", "").lower() in ("production", "prod") or \
+        os.environ.get("NODE_ENV", "").lower() == "production"
+
+
+def _dev_trust_body_user_for_profile() -> bool:
+    """APEX_DEV_TRUST_BODY_USER_FOR_PROFILE: local development only.
+
+    While JWT auth is disabled, lets the request-body ``user`` read and update
+    that user's profile. Off by default and always off in production.
+    """
+    raw = os.environ.get("APEX_DEV_TRUST_BODY_USER_FOR_PROFILE", "0").strip().lower()
+    if raw not in ("1", "true", "yes", "on"):
+        return False
+    if _production_env():
+        logger.warning(
+            "[APEX chat] APEX_DEV_TRUST_BODY_USER_FOR_PROFILE ignored in production"
+        )
+        return False
+    return True
+
+
+def _resolve_profile_identity(
+    auth_enabled: bool,
+    payload: Optional[dict],
+    body_login_id: str,
+) -> "tuple[str, bool, Optional[str]]":
+    """Decide which login this chat request may use for the user profile.
+
+    Returns (login_id, profile_access, error_code); error_code means reject.
+    With auth enabled the verified JWT ``sub`` is the identity: a missing
+    body user takes it, a different body user is rejected. With auth
+    disabled there is no verified identity, so the profile is used only when
+    the local-development setting allows the body user.
+    """
+    body_login_id = (body_login_id or "").strip()
+    if auth_enabled:
+        sub = str((payload or {}).get("sub") or "").strip()
+        if not sub:
+            return body_login_id, False, "AUTH_INVALID_TOKEN"
+        if body_login_id and body_login_id != sub:
+            return body_login_id, False, "USER_IDENTITY_MISMATCH"
+        return sub, True, None
+    return body_login_id, bool(body_login_id) and _dev_trust_body_user_for_profile(), None
+
+
 def _assert_stream_reader_allowed_request(request: Request, request_id: str) -> Optional[JSONResponse]:
     """Enforce that the JWT corresponds to whoever opened this chat stream (login or session)."""
     if not is_auth_enabled():

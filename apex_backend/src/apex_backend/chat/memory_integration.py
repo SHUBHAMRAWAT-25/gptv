@@ -66,6 +66,7 @@ def _build_memory_context_sync(
     login_id: str,
     query_text: str,
     exclude_conversation_id: Optional[str],
+    include_profile: bool = True,
 ) -> Optional[str]:
     """Build the full memory context (persona facts + relevant episodic
     memories) synchronously (runs in background thread).
@@ -89,6 +90,7 @@ def _build_memory_context_sync(
                 login_id=login_id,
                 query_text=query_text,
                 exclude_conversation_id=exclude_conversation_id,
+                include_profile=include_profile,
             ),
             timeout=mm.config.memory_retrieval_timeout_s,
         )
@@ -97,6 +99,36 @@ def _build_memory_context_sync(
             "[APEX chat] episodic memory context build failed: %s", exc
         )
         return None
+
+
+def _bind_past_conversation_search(
+    login_id: str,
+    conversation_id: str,
+    profile_access: bool,
+    temporary_chat: bool,
+) -> Optional[Any]:
+    """Offer the past-conversation search for this turn (episodic_memory/turn_search.py).
+
+    Same access rule as the user profile: only for a verified identity
+    (profile_access), never in a temporary chat. The search is tied to this
+    login and conversation; the model supplies only the search words.
+    Returns the binding token, or None when the search is not offered.
+    """
+    if temporary_chat or not profile_access or not (login_id or "").strip():
+        return None
+    mm = _get_memory_manager()
+    if not mm or not getattr(getattr(mm, "config", None), "raw_turn_search_enabled", False):
+        return None
+    from apex_backend.episodic_memory import turn_search
+
+    timeout = max(10, int(getattr(mm.config, "memory_retrieval_timeout_s", 2)))
+
+    def searcher(query: str) -> str:
+        return mm.run_coroutine_threadsafe(
+            mm.search_raw_turns(login_id, query, conversation_id), timeout=timeout,
+        )
+
+    return turn_search.bind(searcher)
 
 
 def _ingest_turn_sync(
@@ -108,6 +140,7 @@ def _ingest_turn_sync(
     has_unanalyzed_attachments: bool = False,
     confidence: Optional[float] = None,
     temporary_chat: bool = False,
+    update_profile: bool = True,
 ) -> None:
     """Ingest a chat turn into episodic memory synchronously (runs in background thread).
 
@@ -175,6 +208,7 @@ def _ingest_turn_sync(
                 has_unanalyzed_attachments=has_unanalyzed_attachments,
                 confidence=confidence,
                 background=False,
+                update_profile=update_profile,
             ),
             timeout=10.0,
         )

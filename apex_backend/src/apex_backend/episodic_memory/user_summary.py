@@ -10,10 +10,16 @@ USER SUMMARY in memory_manager.py reverts the integration.
 Flow, matching the previous backend:
   1. Before a reply, persona facts come from Redis, then the session summary,
      then the latest EM_USER_SUMMARY row.
-  2. After a remembered turn, one model call merges the turn into the session
-     JSON in Redis.
+  2. After a remembered turn, one model call returns incremental operations
+     for the turn; summary_updates validates and applies them to the stored
+     JSON (see UserSummaryService.update_from_turn).
   3. After the user has been idle, that JSON is inserted as the next version
      in EM_USER_SUMMARY.
+
+With SUMMARY_HYBRID_ENABLED=true (off by default) steps 1-3 keep the same
+extraction and validation, but the profile is read Redis-first and updates
+are committed to Redis, then written to Oracle in the background by
+summary_store.HybridProfileStore. See that module for rollback notes.
 """
 
 from __future__ import annotations
@@ -26,45 +32,157 @@ import time
 from copy import deepcopy
 from typing import Any, Dict, List, Optional, Tuple
 
+from apex_backend.episodic_memory import summary_registry as _registry
+from apex_backend.episodic_memory import summary_updates as _updates
+
 logger = logging.getLogger(__name__)
 
-_SUMMARY_MERGE_SYSTEM_PROMPT = (
-    "You are a user-profile summarizer. Return exactly one valid JSON object "
-    "and nothing else. Do not return Markdown, code fences, explanations, "
-    "or comments.\n\n"
-    "You receive an existing_summary JSON object and one conversation turn "
-    "containing User and Assistant messages. Extract and store only factual "
-    "information explicitly provided or confirmed by the USER about their "
-    "identity, work, skills, preferences, projects, experience, team, "
-    "constraints, or goals. Ignore greetings, questions, temporary details, "
-    "and assistant-invented information.\n\n"
-    "Use this structure when applicable:\n"
-    '{"profile":{},"technical_skills":[],"technical_preferences":{},'
-    '"response_preferences":{},"current_projects":[],"previous_projects":[],'
-    '"professional_experience":{},"team_structure":{},"constraints":[],'
-    '"professional_goals":[]}\n\n'
-    "Merge rules:\n"
-    "1. Return the COMPLETE updated summary, including unchanged information.\n"
-    "2. Never remove existing information unless the user explicitly corrects, "
-    "replaces, or withdraws it.\n"
-    "3. When the user provides updated information, replace the old value with "
-    "the latest user-confirmed value.\n"
-    "4. Merge nested objects recursively.\n"
-    "5. Append new list values without duplicates.\n"
-    "6. If information does not match an existing field, create a descriptive "
-    "snake_case key under the most appropriate object. Do not force it into an "
-    "incorrect field.\n"
-    "7. If the user starts a new project, move the completed project to "
-    "previous_projects and store the new project in current_projects.\n"
-    "8. Preserve JSON types: objects remain objects, arrays remain arrays, "
-    "numbers remain numbers, booleans remain booleans, and strings remain "
-    "strings.\n"
-    "9. profile.login_id is supplied by the application. Preserve it exactly "
-    "and never invent or change it.\n"
-    "10. If the user provides no useful personal fact, return existing_summary "
-    "unchanged.\n\n"
-    "Keep the summary concise but complete."
+# Operations that change or drop stored information. Each must carry
+# "evidence": words copied from the User message that state the change.
+_EVIDENCE_OPERATIONS = frozenset({_updates.OP_SET, _updates.OP_REMOVE, _updates.OP_MOVE})
+_EVIDENCE_MIN_CHARS = 3
+_EVIDENCE_QUOTES = re.compile(r"[\"'`\u2018\u2019\u201c\u201d]")
+
+# Worked examples rendered into the prompt. Tests apply each one with
+# summary_updates, so they always stay valid updates.
+_OPERATION_EXAMPLES: Tuple[Tuple[str, Dict[str, Any]], ...] = (
+    ("I'm a data engineer at BGN and mostly work in Python and Kafka.",
+     {"operations": [
+         {"op": "add", "path": "profile.designation", "value": "Data Engineer"},
+         {"op": "add", "path": "profile.company", "value": "BGN"},
+         {"op": "add", "path": "technical_skills", "value": ["Python", "Kafka"]},
+     ]}),
+    ("On Apex I'm the tech lead, and it runs on Redis.",
+     {"operations": [
+         {"op": "add", "path": "current_projects", "value": {
+             "project_name": "Apex", "user_role": "Tech lead", "technologies": ["Redis"]}},
+     ]}),
+    ("Correction: my manager is now Anita Rao, not Hemang.",
+     {"operations": [
+         {"op": "set", "path": "team_structure.manager", "value": "Anita Rao",
+          "evidence": "my manager is now Anita Rao, not Hemang"},
+     ]}),
+    ("I no longer use Perl, and we wrapped up the Recon project last month.",
+     {"operations": [
+         {"op": "remove", "path": "technical_skills", "value": "Perl",
+          "evidence": "I no longer use Perl"},
+         {"op": "move", "path": "current_projects", "match": {"project_name": "Recon"},
+          "to": "previous_projects",
+          "evidence": "we wrapped up the Recon project last month"},
+         {"op": "set", "path": "previous_projects[].status",
+          "match": {"project_name": "Recon"}, "value": "completed",
+          "evidence": "we wrapped up the Recon project last month"},
+     ]}),
+    ("Customer data can't leave India, and I mentor two junior engineers.",
+     {"operations": [
+         {"op": "add", "path": "constraints", "value": "Customer data cannot leave India"},
+         {"op": "add", "path": "professional_experience.notes",
+          "value": "Mentors two junior engineers"},
+     ]}),
+    ("Thanks, that helps!", {"operations": []}),
 )
+
+
+def _render_operation_examples() -> str:
+    lines = []
+    for user_text, response in _OPERATION_EXAMPLES:
+        lines.append(f"User: {json.dumps(user_text, ensure_ascii=False)}")
+        lines.append(
+            "Response: " + json.dumps(response, ensure_ascii=False, separators=(",", ":"))
+        )
+    return "\n".join(lines)
+
+
+def _build_summary_merge_system_prompt() -> str:
+    """System prompt for the summary-update call.
+
+    The model returns incremental operations ({"operations": [...]}) that
+    summary_updates validates and applies. Field definitions, overlap,
+    fallback, exclusion and legacy-key rules are generated from
+    summary_registry.
+    """
+    return (
+        "You are a user-profile updater. Return exactly one valid JSON object "
+        "and nothing else. Do not return Markdown, code fences, explanations, "
+        "or comments.\n\n"
+        "You receive existing_summary, the user's stored professional profile, and "
+        "one conversation turn containing User and Assistant messages. Identify "
+        "every durable professional fact that the USER explicitly states or "
+        "confirms in this turn about their professional identity, work, skills, "
+        "preferences, projects, experience, team, constraints, or goals, and "
+        "return only the changes it makes to existing_summary as operations. Do "
+        "not return the summary itself. Ignore greetings, questions, temporary "
+        "details, and anything only the Assistant said.\n\n"
+        "Response format:\n"
+        '{"operations":[{"op":"add|set|remove|move","path":"<registered path>",'
+        '"value":...,"match":{...},"to":"...","evidence":"..."}]}\n'
+        "Include only the fields an operation needs. Return "
+        '{"operations":[]} when the turn adds, corrects or withdraws nothing.\n\n'
+        "Operations:\n"
+        "- add: new information. Never overwrites: list values are appended "
+        "without duplicates, an empty field is filled, and an object-array item "
+        "is merged into the existing item with the same identity. Use add for "
+        "anything existing_summary does not hold yet.\n"
+        "- set: a correction or replacement of information existing_summary already "
+        "holds. A text or number field is replaced; a text list is replaced as a "
+        "whole. With match on an object array, value holds only the fields to "
+        "change.\n"
+        "- remove: an explicit withdrawal. Without value the field, or the matched "
+        "item, is withdrawn; with value only those list values are withdrawn.\n"
+        "- move: moves a project, with all its fields, between current_projects "
+        "and previous_projects. Needs match and to.\n\n"
+        "Operation fields:\n"
+        "- path: a registered path below. \"[]\" marks each item of an array.\n"
+        "- value: required for add and set. Its type must be one the path accepts.\n"
+        "- match: the identity fields of one item, written exactly as in "
+        "existing_summary. Required for paths containing \"[]\" and for set, "
+        "remove and move on an object array.\n"
+        "- to: only for move: the other project section.\n"
+        "- evidence: required for set, remove and move: the exact words from the "
+        "User message that state the correction, withdrawal or completion. "
+        "Operations without matching evidence are rejected.\n\n"
+        "Examples:\n"
+        f"{_render_operation_examples()}\n\n"
+        "Sections of the stored profile:\n"
+        f"{_registry.render_structure_json()}\n\n"
+        "Registered JSON paths. Classify every relevant fact by its meaning and "
+        "use only the registered path whose definition matches.\n"
+        f"{_registry.render_field_definitions()}\n\n"
+        "Value formats:\n"
+        f"{_registry.render_format_legend()}\n\n"
+        "Overlapping meanings:\n"
+        f"{_registry.render_overlap_rules()}\n\n"
+        "When no registered path fits, in this order:\n"
+        f"{_registry.render_fallback_rules()}\n\n"
+        "Excluded information. Never store it, even when the user provides it:\n"
+        f"{_registry.render_exclusion_rules()}\n\n"
+        "Legacy keys that may appear in existing_summary, with the registered "
+        "path they mean. Never write them; write the registered path:\n"
+        f"{_registry.render_legacy_aliases()}\n\n"
+        "Rules:\n"
+        "1. Use only registered paths. Never invent new JSON keys. When no "
+        "registered path fits, add the fact to the section's notes, otherwise "
+        "to additional_information.\n"
+        "2. Use add for new information. Use set only when the User explicitly "
+        "corrects or replaces something, remove only when the User explicitly "
+        "withdraws it, and move only when the User says a project ended or "
+        "restarted.\n"
+        "3. Every set, remove and move needs evidence copied word for word from "
+        "the User message. Never base a correction or withdrawal on the "
+        "Assistant message or on a guess.\n"
+        "4. Check existing_summary first: do not add what it already holds, and "
+        "write match values exactly as the item's identity appears there.\n"
+        "5. Follow the overlapping-meaning rules to choose between close fields.\n"
+        "6. Never write profile.login_id or the professional_experience manager "
+        "copies; the application keeps them and any legacy keys in step.\n"
+        "7. Never store excluded information.\n"
+        "8. Keep values concise and in the User's terms. One fact per list item.\n"
+        "9. If the turn contains no new, corrected or withdrawn professional fact, "
+        'return {"operations":[]}.'
+    )
+
+
+_SUMMARY_MERGE_SYSTEM_PROMPT = _build_summary_merge_system_prompt()
 
 _SUMMARY_KEY_MAP = {
     "profile.login_id": ("profile_login_id", "personal_details"),
@@ -347,6 +465,104 @@ def _merge_profile_facts_into_summary(
     return updated, changed
 
 
+def _balanced_json_objects(text: str):
+    """Yield every balanced {...} substring, outermost first, in text order."""
+    for start, char in enumerate(text):
+        if char != "{":
+            continue
+        depth = 0
+        in_str = False
+        escape = False
+        for index in range(start, len(text)):
+            current = text[index]
+            if in_str:
+                if escape:
+                    escape = False
+                elif current == "\\":
+                    escape = True
+                elif current == '"':
+                    in_str = False
+                continue
+            if current == '"':
+                in_str = True
+            elif current == "{":
+                depth += 1
+            elif current == "}":
+                depth -= 1
+                if depth == 0:
+                    yield text[start : index + 1]
+                    break
+
+
+def parse_operations_json(raw: str) -> Optional[Dict[str, Any]]:
+    """Parse the update model's {"operations": [...]} object.
+
+    Accepts thinking wrappers, a json code fence, or prose around the object.
+    Returns None when no JSON object with an "operations" key is found.
+    """
+    text = _strip_model_thinking(raw)
+    if not text:
+        return None
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        data = None
+    if isinstance(data, dict):
+        return data if "operations" in data else None
+    for candidate in _balanced_json_objects(text):
+        try:
+            data = json.loads(candidate)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(data, dict) and "operations" in data:
+            return data
+    return None
+
+
+def _normalize_evidence(text: str) -> str:
+    text = _EVIDENCE_QUOTES.sub("", text).casefold()
+    return " ".join(text.split()).strip(" .,;:!?")
+
+
+def prepare_operations(
+    data: Dict[str, Any], user_message: str
+) -> Tuple[Optional[List[Any]], List[str]]:
+    """Check the model's operations against the User message.
+
+    Returns (operations, problems). Operations are returned without their
+    "evidence" field, ready for summary_updates. Every set, remove and move
+    must quote evidence found in the User message (ignoring case, quotes,
+    spacing and surrounding punctuation). Any problem rejects the response.
+    """
+    if not isinstance(data, dict) or set(data) != {"operations"}:
+        return None, ['response must be exactly {"operations": [...]}']
+    operations = data["operations"]
+    if not isinstance(operations, list):
+        return None, ["operations must be a list"]
+
+    haystack = _normalize_evidence(user_message or "")
+    prepared: List[Any] = []
+    problems: List[str] = []
+    for index, operation in enumerate(operations):
+        if not isinstance(operation, dict):
+            prepared.append(operation)  # summary_updates reports it
+            continue
+        operation = dict(operation)
+        evidence = operation.pop("evidence", None)
+        if operation.get("op") in _EVIDENCE_OPERATIONS:
+            needle = _normalize_evidence(evidence) if isinstance(evidence, str) else ""
+            if len(needle) < _EVIDENCE_MIN_CHARS:
+                problems.append(
+                    f"operation {index}: {operation.get('op')} needs evidence from the User message"
+                )
+            elif needle not in haystack:
+                problems.append(
+                    f"operation {index}: evidence {evidence!r} is not in the User message"
+                )
+        prepared.append(operation)
+    return prepared, problems
+
+
 def parse_summary_json(raw: str) -> Optional[Dict[str, Any]]:
     """Parse the merge model's JSON, including a JSON object wrapped in prose."""
     text = _strip_model_thinking(raw)
@@ -571,6 +787,62 @@ class UserSummaryService:
     def __init__(self, config: Any, oracle_dal: Any) -> None:
         self.config = config
         self.oracle_dal = oracle_dal
+        self._hybrid_store: Any = None
+
+    @property
+    def hybrid_enabled(self) -> bool:
+        """True when SUMMARY_HYBRID_ENABLED is on (and summaries are on)."""
+        return bool(getattr(self.config, "summary_enabled", True)) and bool(
+            getattr(self.config, "summary_hybrid_enabled", False)
+        )
+
+    @property
+    def hybrid_store(self) -> Any:
+        """The Redis + Oracle profile store, created on first use."""
+        if self._hybrid_store is None:
+            from apex_backend.episodic_memory.summary_store import HybridProfileStore
+
+            self._hybrid_store = HybridProfileStore.from_config(
+                self.config,
+                oracle_dal=self.oracle_dal,
+                redis_factory=self._redis,
+                to_text=summary_to_text,
+            )
+        return self._hybrid_store
+
+    async def get_latest_persona_facts(self, login_id: str) -> List[Dict[str, Any]]:
+        """Prompt facts from the latest profile (hybrid store only).
+
+        Reads the profile Redis-first, so updates not yet written to Oracle
+        are included. The old persona_facts: cache is not used. Falls back
+        to the Oracle row when the profile is missing, unreadable or has no
+        facts (that path also covers rows with SUMMARY_TEXT only).
+        """
+        from apex_backend.episodic_memory.repository.dal import _persona_facts_from_summary_row
+        from apex_backend.episodic_memory.summary_store import ProfileStoreError
+
+        try:
+            loaded = await self.hybrid_store.load(login_id, tolerate_redis_error=True)
+        except ProfileStoreError as exc:
+            logger.warning(
+                "[PERSONA FACTS] Hybrid profile read failed for login=%s: %s",
+                login_id,
+                exc,
+            )
+            loaded = None
+        if loaded is not None and loaded.profile is not None:
+            facts = _persona_facts_from_summary_row(loaded.profile)
+            # A Redis copy is the latest profile even when withdrawals
+            # emptied it; only an Oracle JSON without facts falls back.
+            if facts or loaded.source == "redis":
+                logger.info(
+                    "[PERSONA FACTS] source=%s login=%s count=%d",
+                    loaded.source,
+                    login_id,
+                    len(facts),
+                )
+                return facts
+        return await self.oracle_dal.get_persona_facts_from_summary(login_id)
 
     def _redis(self) -> Any:
         from apex_backend.infrastructure import redis_store
@@ -661,15 +933,36 @@ class UserSummaryService:
         human_message: str,
         ai_message: str,
     ) -> bool:
-        """Merge this turn into the Redis session summary.
+        """Apply this turn's profile changes to the stored summary.
 
-        Runs after the user already has the reply. A failed model call leaves
-        the stored summary unchanged.
+        Runs after the user already has the reply. The model returns
+        incremental operations ({"operations": [...]}); set, remove and move
+        must quote evidence from the User message. summary_updates validates
+        and applies them to the current EM_USER_SUMMARY JSON, which is written
+        back only when the update is valid and changes something. A failed
+        call or an invalid response leaves the stored summary unchanged.
+        Malformed output is retried once with validation feedback.
         """
         if not human_message or not human_message.strip():
             return False
 
-        existing_summary = await self._get_session_summary(login_id)
+        hybrid = self.hybrid_enabled
+        if hybrid:
+            from apex_backend.episodic_memory.summary_store import ProfileStoreError
+
+            # A read failure is not "no profile": skip this turn rather than
+            # build on an empty summary (and before spending the model call).
+            try:
+                existing_summary = (await self.hybrid_store.load(login_id)).profile
+            except ProfileStoreError as exc:
+                logger.warning(
+                    "[SESSION_SUMMARY] Profile read failed for login=%s; update skipped: %s",
+                    login_id,
+                    exc,
+                )
+                return False
+        else:
+            existing_summary = await self._get_session_summary(login_id)
         if existing_summary is None:
             existing_summary = _empty_summary()
         else:
@@ -677,9 +970,10 @@ class UserSummaryService:
         existing_summary.setdefault("profile", {})["login_id"] = login_id
 
         max_chars = int(self.config.memory_extraction_max_chars)
+        user_text = (human_message or "")[:max_chars]
         user_content = (
             f"existing_summary: {json.dumps(existing_summary, ensure_ascii=False)}\n\n"
-            f"User: {(human_message or '')[:max_chars]}\n"
+            f"User: {user_text}\n"
             f"Assistant: {(ai_message or '')[:max_chars]}"
         )
         messages = [
@@ -687,42 +981,87 @@ class UserSummaryService:
             {"role": "user", "content": user_content},
         ]
 
-        try:
-            from apex_backend.libs.llm import chat as llm_chat
+        from apex_backend.libs.llm import chat as llm_chat
 
-            raw = await asyncio.to_thread(
-                llm_chat,
-                messages,
-                0.0,
-                2048,
-                call_site="summary_merge",
-            )
-        except Exception as exc:
+        # Repair malformed output once, using the actual validation errors.
+        # Both attempts pass the same evidence and registry checks.
+        for attempt in range(2):
+            try:
+                raw = await asyncio.to_thread(
+                    llm_chat, messages, 0.0, 2048, call_site="summary_merge",
+                )
+            except Exception as exc:
+                logger.warning(
+                    "[SESSION_SUMMARY] LLM merge call failed for login=%s: %s",
+                    login_id, exc,
+                )
+                return False
+
+            response = parse_operations_json(raw or "")
+            problems = []
+            if response is None:
+                problems = ['response must be exactly {"operations": [...]}']
+            else:
+                operations, problems = prepare_operations(response, user_text)
+                if problems:
+                    # Do not ask the model to invent evidence for a correction.
+                    logger.warning(
+                        "[SESSION_SUMMARY] Rejected LLM operations for login=%s: %s",
+                        login_id, problems,
+                    )
+                    return False
+                if not operations:
+                    logger.info(
+                        "[SESSION_SUMMARY] No durable user facts changed for login=%s",
+                        login_id,
+                    )
+                    return False
+                result = _updates.apply_profile_update(
+                    existing_summary, {"operations": operations}
+                )
+                if result.accepted:
+                    break
+                problems = [(e.index, e.code, e.message) for e in result.errors]
+                # Only repair syntax/shape failures, not rejected facts or conflicts.
+                if any(e.code != _updates.E_INVALID_FORMAT for e in result.errors):
+                    logger.warning(
+                        "[SESSION_SUMMARY] Invalid LLM operations for login=%s: %s",
+                        login_id, problems,
+                    )
+                    return False
+
             logger.warning(
-                "[SESSION_SUMMARY] LLM merge call failed for login=%s: %s",
-                login_id,
-                exc,
+                "[SESSION_SUMMARY] Invalid LLM operations for login=%s attempt=%d: %s",
+                login_id, attempt + 1, problems,
             )
-            return False
+            if attempt == 1:
+                return False
+            messages = messages + [
+                {"role": "assistant", "content": (raw or "")[:6000]},
+                {"role": "user", "content": (
+                    "Repair your response using the original User message only. "
+                    "Return only {\"operations\": [...]}. Each operation needs "
+                    "an op and a non-empty registered path string; use path, not field. "
+                    "Do not invent facts or evidence. Validation errors: "
+                    + json.dumps(problems, ensure_ascii=False)
+                )},
+            ]
 
-        updated_summary = parse_summary_json(raw or "")
-        if updated_summary is None:
-            logger.warning(
-                "[SESSION_SUMMARY] Failed to parse LLM summary response for login=%s. "
-                "Raw preview: %s",
-                login_id,
-                (raw or "")[:300],
-            )
-            return False
-
-        updated_summary = _normalize_summary(updated_summary)
-        updated_summary.setdefault("profile", {})["login_id"] = login_id
-        if updated_summary == existing_summary:
+        if not result.changed:
             logger.info(
                 "[SESSION_SUMMARY] No durable user facts changed for login=%s",
                 login_id,
             )
             return False
+
+        updated_summary = result.summary
+        updated_summary.setdefault("profile", {})["login_id"] = login_id
+        logger.info(
+            "[SESSION_SUMMARY] Applied %d operation(s) for login=%s; notes=%s",
+            len(operations),
+            login_id,
+            [(i.index, i.code) for i in result.info],
+        )
 
         # try:
         #     self._write_json(
@@ -759,6 +1098,9 @@ class UserSummaryService:
         #     )
 
         # return True
+        if hybrid:
+            return await self._commit_hybrid(login_id, operations)
+
         success = await self.oracle_dal.upsert_user_summary(
             login_id=login_id,
             summary_json=updated_summary,
@@ -771,64 +1113,114 @@ class UserSummaryService:
             )
         return success
 
+    async def _commit_hybrid(
+        self, login_id: str, operations: List[Dict[str, Any]]
+    ) -> bool:
+        """Commit validated operations to the hybrid store.
+
+        The operations are applied again to the newest profile inside the
+        Redis transaction, so an update that raced this one is kept. Oracle
+        is written later by the background writer.
+        """
+        from apex_backend.episodic_memory import summary_store as _store
+
+        def mutate(base: Optional[Dict[str, Any]]) -> Any:
+            current = _normalize_summary(base) if base else _empty_summary()
+            current.setdefault("profile", {})["login_id"] = login_id
+            result = _updates.apply_profile_update(current, {"operations": operations})
+            if not result.accepted:
+                return _store.MutateResult(
+                    None,
+                    _store.REJECTED,
+                    [(e.index, e.code, e.message) for e in result.errors],
+                )
+            if not result.changed:
+                return _store.MutateResult(None, _store.UNCHANGED)
+            summary = result.summary
+            summary.setdefault("profile", {})["login_id"] = login_id
+            # The operations passed evidence checks and registry validation,
+            # so a profile they empty is an intentional withdrawal.
+            return _store.MutateResult(summary, _store.COMMITTED, allow_empty=True)
+
+        try:
+            outcome = await self.hybrid_store.commit(login_id, mutate)
+        except _store.ProfileStoreError as exc:
+            logger.warning(
+                "[SESSION_SUMMARY] Hybrid commit failed for login=%s: %s",
+                login_id,
+                exc,
+            )
+            return False
+        if outcome.status != _store.COMMITTED:
+            logger.info(
+                "[SESSION_SUMMARY] Hybrid commit for login=%s: %s %s",
+                login_id,
+                outcome.status,
+                outcome.detail or "",
+            )
+            return False
+        logger.info(
+            "[SESSION_SUMMARY] Committed revision %s for login=%s after %d attempt(s)",
+            outcome.revision,
+            login_id,
+            outcome.attempts,
+        )
+        return True
+
     async def update_from_profile_facts(
         self,
         login_id: str,
         profile_facts: List[Dict[str, Any]],
     ) -> bool:
-        """Merge extracted persona facts into the durable typed summary.
+        """Save validated additions when the profile updater could not save a turn.
 
-        The extraction worker writes EM_PERSONA_FACTS independently from the
-        optional LLM summary merge.  This bridge keeps EM_USER_SUMMARY in sync
-        with those facts without depending on a second model response.
+        Use registered fact aliases only. Never replace existing values or
+        bypass the registry's exclusions. Works with direct and hybrid storage.
         """
         if not profile_facts:
             return False
-
-        existing_summary = await self._get_session_summary(login_id)
-        if existing_summary is None:
-            existing_summary = _empty_summary()
-        existing_summary = _normalize_summary(existing_summary)
-        existing_summary.setdefault("profile", {})["login_id"] = login_id
-
-        updated_summary, changed = _merge_profile_facts_into_summary(
-            existing_summary,
-            profile_facts,
+        if self.hybrid_enabled:
+            existing = (await self.hybrid_store.load(login_id)).profile
+        else:
+            existing = await self._get_session_summary(login_id)
+        current = _normalize_summary(existing) if existing else _empty_summary()
+        current.setdefault("profile", {})["login_id"] = login_id
+        operations = []
+        for fact in profile_facts:
+            if not isinstance(fact, dict):
+                continue
+            key = str(fact.get("key") or "").strip().casefold()
+            path = (_registry.resolve_alias(key, _registry.ALIAS_FACT_KEY)
+                    or _registry.resolve_alias(key, _registry.ALIAS_FACT_KEY_PREFIX))
+            if not path:
+                continue
+            value = fact.get("value")
+            if path.endswith("[].project_name"):
+                path = path.split("[]", 1)[0]
+                value = {"project_name": value}
+            elif path == "team_structure.teammates[].name":
+                path = "team_structure.teammates"
+                value = {"name": value}
+            operation = {"op": "add", "path": path, "value": value}
+            result = _updates.apply_profile_update(current, {"operations": [operation]})
+            if result.accepted and result.changed:
+                operations.append(operation)
+                current = result.summary
+        if not operations:
+            return False
+        if self.hybrid_enabled:
+            return await self._commit_hybrid(login_id, operations)
+        success = await self.oracle_dal.upsert_user_summary(
+            login_id=login_id,
+            summary_json=current,
+            summary_text=summary_to_text(current),
         )
-        updated_summary.setdefault("profile", {})["login_id"] = login_id
-        if not changed:
+        if success:
             logger.info(
-                "[SESSION_SUMMARY] Extracted facts already present for login=%s",
-                login_id,
+                "[SESSION_SUMMARY] Saved %d extracted fact addition(s) to Oracle for login=%s",
+                len(operations), login_id,
             )
-            return False
-
-        try:
-            self._write_json(
-                f"user_summary:{login_id}",
-                updated_summary,
-                ttl_seconds=int(self.config.summary_session_ttl_s),
-            )
-            facts = summary_to_persona_facts(updated_summary)
-            if facts:
-                self._write_json(
-                    f"persona_facts:{login_id}",
-                    facts,
-                    ttl_seconds=24 * 60 * 60,
-                )
-            logger.info(
-                "[SESSION_SUMMARY] Merged extracted facts into summary for login=%s",
-                login_id,
-            )
-        except Exception as exc:
-            logger.warning(
-                "[SESSION_SUMMARY] Failed to cache fact-merged summary for login=%s: %s",
-                login_id,
-                exc,
-            )
-            return False
-
-        return True
+        return success
 
     async def persist(self, login_id: str) -> None:
         """Copy the Redis session summary into the user's current row."""

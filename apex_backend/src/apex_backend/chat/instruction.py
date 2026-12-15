@@ -361,7 +361,8 @@ def _parse_frontend_body(body: dict) -> ChatInstruction:
         return None
 
     return ChatInstruction(
-        login_id=body.get("user", "default_user"),
+        # No "default_user" fallback: a shared id would mix users' profiles.
+        login_id=body.get("user") or "",
         session_id=session_id,
         thread_id=thread_id,
         message=Message(

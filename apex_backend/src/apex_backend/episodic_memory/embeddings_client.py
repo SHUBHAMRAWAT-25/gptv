@@ -285,6 +285,7 @@ class EmbeddingsClient:
         Handles multiple response formats:
         - OpenAI-style: {data: [{embedding: [...]}]}
         - Custom: {embedding: [...], vector: [...]}
+        - Ollama /api/embed: {embeddings: [[...]]}
         - Simple: [[...]]
         """
         if not isinstance(response, dict):
@@ -305,6 +306,17 @@ class EmbeddingsClient:
         if "vector" in response:
             return response["vector"]
         
+        # Ollama /api/embed: {"embeddings": [[...]]} (one vector per input)
+        embeddings = response.get("embeddings")
+        if (
+            isinstance(embeddings, list)
+            and embeddings
+            and isinstance(embeddings[0], list)
+            and embeddings[0]
+            and all(isinstance(x, (int, float)) for x in embeddings[0])
+        ):
+            return embeddings[0]
+
         # Try to find any list of floats
         for key in ("embedding", "vector", "embeddings"):
             if key in response and isinstance(response[key], list):

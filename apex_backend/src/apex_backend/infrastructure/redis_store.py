@@ -208,8 +208,26 @@ def get_redis() -> redis.Redis:
 # resolved .env file (or the process's os.environ) - every call site still
 # passes one of these *_DEFAULT constants as the fallback, so nothing
 # changes for a deployment that never sets the override vars.
-CONV_TTL_DEFAULT = int(os.environ.get("APEX_REDIS_CONV_TTL", str(24 * 3600)))
-SESSION_TTL_DEFAULT = int(os.environ.get("APEX_REDIS_SESSION_TTL", str(24 * 3600)))
+def _configured_ttl(attr: str, env_name: str) -> int:
+    """A history TTL from EpisodicMemoryConfig (episodic_memory/config.py,
+    where APEX_REDIS_CONV_TTL / APEX_REDIS_SESSION_TTL override it);
+    24h when the config cannot be loaded or the value is not positive.
+    """
+    try:
+        from apex_backend.episodic_memory.config import EpisodicMemoryConfig
+
+        value = int(getattr(EpisodicMemoryConfig(), attr))
+    except Exception as exc:
+        logger.warning("Using the 24h default for %s: %s", env_name, exc)
+        return 24 * 3600
+    if value <= 0:
+        logger.warning("Ignoring %s=%s (must be positive); using 24h", attr, value)
+        return 24 * 3600
+    return value
+
+
+CONV_TTL_DEFAULT = _configured_ttl("redis_conversation_ttl_s", "APEX_REDIS_CONV_TTL")
+SESSION_TTL_DEFAULT = _configured_ttl("redis_session_ttl_s", "APEX_REDIS_SESSION_TTL")
 RESULT_TTL_DEFAULT = int(os.environ.get("APEX_REDIS_RESULT_TTL", str(24 * 3600)))
 
 # config_key -> the env var an operator edits in .env to override it live

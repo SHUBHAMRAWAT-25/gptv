@@ -92,24 +92,85 @@ class EpisodicMemoryConfig:
     memory_retrieval_timeout_s: int = 2
     memory_top_k: int = 5
     memory_similarity_threshold: float = 0.7
-    memory_recent_summary_limit: int = 50
-
+    
     # Memory ingestion settings
     memory_ingest_retry_count: int = 3
     memory_ingest_batch_size: int = 10
 
     # Memory summarization / persona extraction settings
     memory_summarization_enabled: bool = True
-    memory_persona_max_facts: int = 30
-    memory_extraction_max_chars: int = 6000
-    memory_trivial_turn_min_chars: int = 12
+    memory_persona_max_facts: int = 300
+    # Past conversation summaries injected per turn (build_memory_context);
+    # each is capped at 4000 characters there.
+    memory_recent_summary_limit: int = 20
+    memory_extraction_max_chars: int = 60000
+    memory_trivial_turn_min_chars: int = 1200000
 
     # Structured user-summary settings. These are separate from episodic
     # summarization because user facts must remain available even when
     # semantic search is disabled.
     summary_enabled: bool = True
     summary_session_ttl_s: int = 86400
-    summary_persist_inactivity_s: int = 600
+    summary_persist_inactivity_s: int = 30
+
+    # Hybrid profile storage (summary_store.py): Redis holds the active
+    # profile, Oracle EM_USER_SUMMARY is the durable copy written in the
+    # background. Off by default; read the rollback notes in summary_store.py
+    # before turning it off again after it has been on.
+    summary_hybrid_enabled: bool = False
+    # Seconds after a profile first changes before it is written to Oracle.
+    # Worst case to Oracle: delay + interval (+ write time).
+    summary_hybrid_persist_delay_s: int = 360
+    # How often the background writer looks for due profiles.
+    summary_hybrid_persist_interval_s: int = 60
+    summary_hybrid_persist_batch_size: int = 50
+    # Attempts to apply one update when other updates keep racing it.
+    summary_hybrid_commit_retries: int = 5
+    # Per-profile writer lock. Oracle writes are fenced, so an expired lock
+    # cannot let an older copy overwrite a newer one.
+    summary_hybrid_lock_ttl_s: int = 120
+    # Upper bound for writing pending profiles at shutdown or startup.
+    summary_hybrid_flush_timeout_s: int = 120
+    # While the hybrid store is off, write leftover pending profiles to
+    # Oracle at startup (see the rollback notes in summary_store.py).
+    summary_hybrid_drain_on_disable: bool = True
+
+    # Hybrid conversation-summary storage (conversation_summary_store.py):
+    # Redis holds each user's latest conversation summaries, Oracle
+    # EM_EPISODIC_SUMMARIES is the durable copy written in the background.
+    # Off by default. Lock TTL, commit retries, batch size, flush timeout and
+    # drain-on-disable are shared with the summary_hybrid_* settings above.
+    conversation_summary_hybrid_enabled: bool = False
+    # Summaries kept per user (rolling window by conversation activity).
+    conversation_summary_cache_limit: int = 20
+    # TTL of persisted cached summaries; unpersisted ones never expire.
+    conversation_summary_cache_ttl_s: int = 86400
+    # Redis -> Oracle: written within delay + interval (+ write time).
+    conversation_summary_hybrid_persist_delay_s: int = 15
+    conversation_summary_hybrid_persist_interval_s: int = 10
+    # Characters of conversation summaries per prompt (current conversation
+    # plus selected previous ones); 12000 matches the earlier 3 x 4000 cap.
+    conversation_summary_context_max_chars: int = 12000
+
+    # Chat history kept in Redis for the UI (redis_store.py): seconds after
+    # a conversation's last save before its messages and sidebar entry
+    # expire (conv:*, user_convs:*), and the same for the per-session agent
+    # history (session_history:*). Each save restarts the clock. The memory
+    # copy of every turn in Oracle EM_MESSAGE_EMBEDDINGS does not expire.
+    # The env vars override these, also live from llm.env (max 30 days).
+    redis_conversation_ttl_s: int = 864000
+    redis_session_ttl_s: int = 86400
+
+    # Past-conversation search (raw_turn_store.py): the model can search the
+    # user's own earlier messages by keyword when the memory summaries do not
+    # answer a question (tool search_past_conversations). The backend copies
+    # each turn to Redis (memturns:*, expiring like the chat history above)
+    # and Oracle; the current conversation is searched first, then older
+    # ones, Redis before Oracle. Needs a verified identity (profile access).
+    raw_turn_search_enabled: bool = True
+    raw_turn_search_max_turns: int = 5        # turns returned per search
+    raw_turn_search_max_chars: int = 3000     # text returned per search
+    raw_turn_redis_max_turns: int = 500       # turns kept per conversation
 
     # Skip episodic extraction for turns whose "analysis" may be fabricated:
     # files attached but no content-reading tool actually ran, or the
@@ -120,9 +181,23 @@ class EpisodicMemoryConfig:
     # Conversation-level consolidation (collapses per-turn summaries into one
     # summary once a conversation goes idle)
     memory_consolidation_enabled: bool = True
-    memory_conversation_idle_s: int = 600
-    memory_consolidation_sweep_interval_s: int = 300
-    memory_consolidation_max_chars: int = 12000
+    # A conversation is summarized once idle this long; worst case to
+    # EM_CONVERSATION_SUMMARY: idle + sweep interval + one model call.
+    memory_conversation_idle_s: int = 300
+    memory_consolidation_sweep_interval_s: int = 10
+    # Retry backoff (doubling, max 900s) for a conversation whose
+    # consolidation did not complete; a new turn resets it.
+    memory_consolidation_retry_s: int = 120
+    memory_consolidation_max_chars: int = 120000
+    # The stored conversation summary is updated with the turns added since
+    # it was written, one chunk of turns per model call, so every request
+    # fits the model's context window (a local model with a 4096-token
+    # window silently drops the start of a longer prompt).
+    memory_consolidation_chunk_chars: int = 5000
+    # Upper bound for one conversation summary. The model sees only its
+    # latest part when adding to it, and shortens it piece by piece once it
+    # is over (memory_manager.py), so it can exceed the model's context.
+    memory_conversation_summary_max_chars: int = 20000
     memory_consolidation_sweep_batch_size: int = 20
 
     # Delete raw turns after consolidation to save storage
@@ -222,12 +297,6 @@ class EpisodicMemoryConfig:
                 str(self.memory_similarity_threshold),
             )
         )
-        self.memory_recent_summary_limit = int(
-            os.environ.get(
-                "MEMORY_RECENT_SUMMARY_LIMIT",
-                str(self.memory_recent_summary_limit),
-            )
-        )
         self.memory_ingest_retry_count = int(
             os.environ.get(
                 "MEMORY_INGEST_RETRY_COUNT",
@@ -246,6 +315,11 @@ class EpisodicMemoryConfig:
         self.memory_persona_max_facts = int(
             os.environ.get(
                 "MEMORY_PERSONA_MAX_FACTS", str(self.memory_persona_max_facts)
+            )
+        )
+        self.memory_recent_summary_limit = int(
+            os.environ.get(
+                "MEMORY_RECENT_SUMMARY_LIMIT", str(self.memory_recent_summary_limit)
             )
         )
         self.memory_extraction_max_chars = int(
@@ -274,6 +348,36 @@ class EpisodicMemoryConfig:
                 str(self.summary_persist_inactivity_s),
             )
         )
+        self.summary_hybrid_enabled = self._bool_env(
+            "SUMMARY_HYBRID_ENABLED", default=self.summary_hybrid_enabled
+        )
+        for attr, env_name in (
+            ("summary_hybrid_persist_delay_s", "SUMMARY_HYBRID_PERSIST_DELAY_S"),
+            ("summary_hybrid_persist_interval_s", "SUMMARY_HYBRID_PERSIST_INTERVAL_S"),
+            ("summary_hybrid_persist_batch_size", "SUMMARY_HYBRID_PERSIST_BATCH_SIZE"),
+            ("summary_hybrid_commit_retries", "SUMMARY_HYBRID_COMMIT_RETRIES"),
+            ("summary_hybrid_lock_ttl_s", "SUMMARY_HYBRID_LOCK_TTL_S"),
+            ("summary_hybrid_flush_timeout_s", "SUMMARY_HYBRID_FLUSH_TIMEOUT_S"),
+        ):
+            setattr(self, attr, int(os.environ.get(env_name, str(getattr(self, attr)))))
+        self.summary_hybrid_drain_on_disable = self._bool_env(
+            "SUMMARY_HYBRID_DRAIN_ON_DISABLE",
+            default=self.summary_hybrid_drain_on_disable,
+        )
+        self.conversation_summary_hybrid_enabled = self._bool_env(
+            "CONVERSATION_SUMMARY_HYBRID_ENABLED",
+            default=self.conversation_summary_hybrid_enabled,
+        )
+        for attr, env_name in (
+            ("conversation_summary_cache_limit", "CONVERSATION_SUMMARY_CACHE_LIMIT"),
+            ("conversation_summary_cache_ttl_s", "CONVERSATION_SUMMARY_CACHE_TTL_S"),
+            ("conversation_summary_hybrid_persist_delay_s", "CONVERSATION_SUMMARY_HYBRID_PERSIST_DELAY_S"),
+            ("conversation_summary_hybrid_persist_interval_s", "CONVERSATION_SUMMARY_HYBRID_PERSIST_INTERVAL_S"),
+            ("conversation_summary_context_max_chars", "CONVERSATION_SUMMARY_CONTEXT_MAX_CHARS"),
+            ("redis_conversation_ttl_s", "APEX_REDIS_CONV_TTL"),
+            ("redis_session_ttl_s", "APEX_REDIS_SESSION_TTL"),
+        ):
+            setattr(self, attr, int(os.environ.get(env_name, str(getattr(self, attr)))))
         self.memory_gate_unanalyzed_attachments = self._bool_env(
             "MEMORY_GATE_UNANALYZED_ATTACHMENTS", default=True
         )
@@ -291,6 +395,11 @@ class EpisodicMemoryConfig:
                 "MEMORY_CONVERSATION_IDLE_S", str(self.memory_conversation_idle_s)
             )
         )
+        self.memory_consolidation_retry_s = int(
+            os.environ.get(
+                "MEMORY_CONSOLIDATION_RETRY_S", str(self.memory_consolidation_retry_s)
+            )
+        )
         self.memory_consolidation_sweep_interval_s = int(
             os.environ.get(
                 "MEMORY_CONSOLIDATION_SWEEP_INTERVAL_S",
@@ -301,6 +410,18 @@ class EpisodicMemoryConfig:
             os.environ.get(
                 "MEMORY_CONSOLIDATION_MAX_CHARS",
                 str(self.memory_consolidation_max_chars),
+            )
+        )
+        self.memory_consolidation_chunk_chars = int(
+            os.environ.get(
+                "MEMORY_CONSOLIDATION_CHUNK_CHARS",
+                str(self.memory_consolidation_chunk_chars),
+            )
+        )
+        self.memory_conversation_summary_max_chars = int(
+            os.environ.get(
+                "MEMORY_CONVERSATION_SUMMARY_MAX_CHARS",
+                str(self.memory_conversation_summary_max_chars),
             )
         )
         self.memory_consolidation_sweep_batch_size = int(
@@ -333,6 +454,15 @@ class EpisodicMemoryConfig:
         self.memory_ttl_days = int(
             os.environ.get("MEMORY_TTL_DAYS", str(self.memory_ttl_days))
         )
+        self.raw_turn_search_enabled = self._bool_env(
+            "RAW_TURN_SEARCH_ENABLED", default=self.raw_turn_search_enabled
+        )
+        for attr, env_name in (
+            ("raw_turn_search_max_turns", "RAW_TURN_SEARCH_MAX_TURNS"),
+            ("raw_turn_search_max_chars", "RAW_TURN_SEARCH_MAX_CHARS"),
+            ("raw_turn_redis_max_turns", "RAW_TURN_REDIS_MAX_TURNS"),
+        ):
+            setattr(self, attr, int(os.environ.get(env_name, str(getattr(self, attr)))))
         self.memory_hybrid_retrieval_enabled = self._bool_env(
             "MEMORY_HYBRID_RETRIEVAL_ENABLED", default=True
         )

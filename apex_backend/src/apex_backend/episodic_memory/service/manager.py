@@ -59,6 +59,37 @@ _EXTRACTION_SYSTEM_PROMPT = (
     '"topic":"introduction"}'
 )
 
+# The model writes only the text for the new messages; the code appends it
+# to the stored summary, which is kept word for word. Asked to rewrite the
+# whole summary, the local model dropped earlier topics (an introduction
+# was lost once the conversation moved on to another subject).
+_CONVERSATION_SUMMARY_PROMPT = (
+    "You maintain the running summary of one conversation between a user and "
+    "an assistant. You get the current summary (it may be empty) and the "
+    "messages added since it was written. Write ONLY the text that continues "
+    "the summary with these new messages. The current summary is kept as it "
+    "is and your text is appended after it: do not repeat or rewrite it.\n"
+    "Rules:\n"
+    "- Keep every fact in the current summary by not touching it; use it only "
+    "as context (names, what 'it' refers to).\n"
+    "- Cover what is new: what the user asked, stated, decided or requested, "
+    "and the key facts, figures, names, recommendations and conclusions in "
+    "the assistant's answers. If a new message corrects an earlier fact, "
+    "state the correction.\n"
+    "- Use only information from the messages. Do not invent, generalize or "
+    "add advice.\n"
+    "- Plain prose in the third person ('The user ...'), in the order the "
+    "topics came up. No headings, lists or markdown.\n"
+    "- At most {limit} characters. Drop greetings and small talk, not facts.\n"
+    "Return only the new text."
+)
+
+_CONVERSATION_SUMMARY_SHORTEN_PROMPT = (
+    "Shorten this conversation summary to at most {limit} characters. Keep "
+    "every fact, name, figure and decision; remove repetition and filler. "
+    "Plain prose, no markdown. Return only the summary text."
+)
+
 _CONSOLIDATION_SYSTEM_PROMPT = (
     "Output ONE JSON object only. No thinking, no markdown, no prose.\n"
     "Transcript lines are labeled user/assistant. Extract ONLY from user lines.\n"
@@ -201,6 +232,12 @@ class MemoryManager:
         self._ingest_queue: asyncio.Queue = asyncio.Queue(maxsize=1000)
         self._ingest_task: Optional[asyncio.Task] = None
         self._sweep_task: Optional[asyncio.Task] = None
+        self._summary_persist_task: Optional[asyncio.Task] = None
+        # CONVERSATION SUMMARY (hybrid): store and its background writer.
+        self._conversation_summary_store: Any = None
+        self._conv_summary_persist_task: Optional[asyncio.Task] = None
+        # Fire-and-forget profile updates (kept referenced until done).
+        self._background_tasks: set = set()
 
         # The event loop MemoryManager (and its httpx-based qdrant_client /
         # embeddings_client) were started on - see run_coroutine_threadsafe().
@@ -258,6 +295,11 @@ class MemoryManager:
             self._consolidation_sweep_worker()
         )
 
+        # USER SUMMARY (hybrid): background Oracle writer, or a one-time
+        # drain of profiles left pending while the flag was on.
+        await self._start_summary_hybrid()
+        await self._start_conversation_summary_hybrid()
+
         self._started = True
         logger.info("MemoryManager started")
 
@@ -284,6 +326,17 @@ class MemoryManager:
                 await self._sweep_task
             except asyncio.CancelledError:
                 pass
+
+        # Let in-flight background profile updates finish (bounded), then
+        # USER SUMMARY (hybrid): write pending profiles while Oracle is up.
+        pending = [t for t in getattr(self, "_background_tasks", ()) if not t.done()]
+        if pending:
+            await asyncio.wait(
+                pending,
+                timeout=float(getattr(self.config, "summary_hybrid_flush_timeout_s", 20)),
+            )
+        await self._stop_summary_hybrid()
+        await self._stop_conversation_summary_hybrid()
 
         # Stop components
         if self.qdrant_client:
@@ -567,6 +620,11 @@ class MemoryManager:
             )
             return []
  
+        if self.user_summary_service.hybrid_enabled:
+            # Latest profile, Redis first (includes changes not yet in Oracle).
+            facts = await self.user_summary_service.get_latest_persona_facts(login_id)
+            return facts[:self.config.memory_persona_max_facts]
+
         facts = await self.oracle_dal.get_persona_facts_from_summary(login_id)
         return facts[:self.config.memory_persona_max_facts]
 
@@ -725,8 +783,12 @@ class MemoryManager:
         query_text: str,
         exclude_conversation_id: Optional[str] = None,
         temporary_chat: bool = False,
+        include_profile: bool = True,
     ) -> Optional[str]:
         """Build the full memory context to inject for a chat turn.
+
+        include_profile=False leaves out the user profile (persona facts),
+        e.g. when the caller could not verify that login_id is the user.
 
         Combines two independently-sourced, independently-gated tiers:
           - persona facts: always included when present (not topic-gated),
@@ -744,7 +806,24 @@ class MemoryManager:
             )
             return None
 
-        persona_facts = await self.get_persona_facts(login_id, temporary_chat=temporary_chat)
+        persona_facts = (
+            await self.get_persona_facts(login_id, temporary_chat=temporary_chat)
+            if include_profile else []
+        )
+        if not include_profile:
+            # Conversation summaries belong to login_id as well: without a
+            # verified identity none are read (user isolation).
+            return self._format_memory_context(persona_facts, [])
+        if self.conversation_summary_hybrid_enabled:
+            current_summary, episodic_memories = await self._select_conversation_summaries(
+                login_id, query_text, exclude_conversation_id
+            )
+            return self._format_memory_context(
+                persona_facts,
+                episodic_memories,
+                current_summary=current_summary,
+                max_memories=None,
+            )
         try:
             summaries = await self.oracle_dal.list_conversation_summary_candidates(
                 login_id=login_id,
@@ -765,14 +844,20 @@ class MemoryManager:
         self,
         persona_facts: List[Dict[str, Any]],
         episodic_memories: List[Dict[str, Any]],
+        current_summary: Optional[str] = None,
+        max_memories: Optional[int] = 3,
     ) -> Optional[str]:
-        """Format persona facts + relevant episodic memories as one system message."""
+        """Format persona facts + relevant episodic memories as one system message.
+
+        current_summary is the summary of the ongoing conversation (hybrid
+        conversation summaries); max_memories=None keeps every memory given.
+        """
         # Drop empty placeholder facts if any slipped through
         persona_facts = [
             f for f in (persona_facts or [])
             if str(f.get("key") or "").strip() and str(f.get("value") or "").strip()
         ]
-        if not persona_facts and not episodic_memories:
+        if not persona_facts and not episodic_memories and not current_summary:
             return None
 
         sections: List[str] = []
@@ -816,9 +901,12 @@ class MemoryManager:
                     lines.append(f"- {key}: {value}")
             sections.append("\n".join(lines))
 
+        if current_summary:
+            sections.append("Summary of this conversation so far:\n" + current_summary)
+
         if episodic_memories:
             lines = ["Relevant context from previous conversations:"]
-            for i, memory in enumerate(episodic_memories[:3], 1):
+            for i, memory in enumerate(episodic_memories[:max_memories], 1):
                 role = memory.get("role", "unknown")
                 content = memory.get("content", "")
                 score = memory.get("similarity_score")
@@ -841,8 +929,12 @@ class MemoryManager:
         has_unanalyzed_attachments: bool = False,
         confidence: Optional[float] = None,
         temporary_chat: bool = False,
+        update_profile: bool = True,
     ) -> Optional[str]:
         """Ingest a completed chat turn into episodic memory.
+
+        update_profile=False skips the user-profile (summary) update, e.g.
+        when the caller could not verify that login_id is the user.
 
         Stores the turn in Oracle synchronously and queues for
         async vector storage. Uses write-behind pattern for
@@ -898,15 +990,29 @@ class MemoryManager:
             )
             return None
 
+        # One timestamp for the Redis copy and the Oracle rows of this turn,
+        # so the past-conversation search sees the same turn in both.
+        turn_ts = int(time.time() * 1000)
+        if getattr(self.config, "raw_turn_search_enabled", False):
+            if not await self.raw_turn_store.append(
+                login_id, conversation_id, turn_ts, human_message, ai_message
+            ):
+                logger.warning(
+                    "[RAW_TURNS] Redis copy of a turn not stored (conversation=%s); "
+                    "the search falls back to Oracle", conversation_id,
+                )
+
         if not self.config.semantic_search_enabled:
-            if self.config.summary_enabled:
-                await self._update_user_summary(
+            if self.config.summary_enabled and update_profile:
+                # In the background: the model call must not hold up the
+                # chat request that is waiting for ingest_turn to return.
+                self._spawn_background(self._update_user_summary(
                     login_id=login_id,
                     human_message=human_message,
                     ai_message=ai_message,
                     has_unanalyzed_attachments=has_unanalyzed_attachments,
                     confidence=confidence,
-                )
+                ))
             logger.warning(
                 "=== EPISODIC MEMORY VECTOR INGEST SKIPPED (semantic search disabled) ===",
                 extra={
@@ -974,6 +1080,7 @@ class MemoryManager:
                 ai_message=ai_message,
                 model_name=model_name,
                 temporary_chat=temporary_chat,
+                turn_ts=turn_ts,
             )
             logger.info(
                 "=== EPISODIC MEMORY ORACLE STORAGE SUCCESSFUL ===",
@@ -1003,6 +1110,7 @@ class MemoryManager:
             "has_unanalyzed_attachments": has_unanalyzed_attachments,
             "confidence": confidence,
             "temporary_chat": temporary_chat,
+            "update_profile": update_profile,
         }
 
         try:
@@ -1160,6 +1268,7 @@ class MemoryManager:
         ai_message: str,
         model_name: Optional[str] = None,
         temporary_chat: bool = False,
+        turn_ts: Optional[int] = None,
     ) -> None:
         """Store turn content in Oracle (secondary storage).
 
@@ -1198,7 +1307,7 @@ class MemoryManager:
 
         human_id = str(uuid4())
         ai_id = str(uuid4())
-        turn_ts = int(time.time() * 1000)
+        turn_ts = int(turn_ts or time.time() * 1000)
 
         logger.debug(
             "Created message IDs - human_id=%s, ai_id=%s",
@@ -1305,6 +1414,621 @@ class MemoryManager:
                 )
                 await asyncio.sleep(5)
 
+    # ------------------------------------------------------------------
+    # USER SUMMARY hybrid storage lifecycle (summary_store.py)
+    # ------------------------------------------------------------------
+
+    def _spawn_background(self, coro: Any) -> "asyncio.Task":
+        """Run coro as a task, keeping a reference until it finishes."""
+        tasks = getattr(self, "_background_tasks", None)
+        if tasks is None:
+            tasks = self._background_tasks = set()
+        task = asyncio.create_task(coro)
+        tasks.add(task)
+        task.add_done_callback(tasks.discard)
+        return task
+
+    async def _start_summary_hybrid(self) -> None:
+        """Start the hybrid profile writer, or drain leftovers when it is off.
+
+        Bounded by summary_hybrid_flush_timeout_s; never fails startup.
+        """
+        service = self.user_summary_service
+        timeout = float(getattr(self.config, "summary_hybrid_flush_timeout_s", 20))
+        if service.hybrid_enabled:
+            try:
+                removed = await asyncio.wait_for(
+                    service.hybrid_store.purge_clean(), timeout=timeout
+                )
+                logger.info(
+                    "[SUMMARY_HYBRID] Enabled; dropped %d clean cached profile(s)", removed
+                )
+            except Exception as exc:
+                logger.warning(
+                    "[SUMMARY_HYBRID] Could not drop clean cached profiles at startup: %s",
+                    exc,
+                )
+            self._summary_persist_task = asyncio.create_task(
+                self._summary_persist_worker()
+            )
+            return
+
+        if not getattr(self.config, "summary_hybrid_drain_on_disable", False):
+            return
+        try:
+            store = service.hybrid_store
+            if not await asyncio.wait_for(store.pending_count(), timeout=timeout):
+                return
+            report = await asyncio.wait_for(store.drain(timeout), timeout=timeout + 5)
+            logger.warning(
+                "[SUMMARY_HYBRID] drain while disabled: %d persisted, %d left pending",
+                report.count("persisted") + report.count("persisted_still_dirty"),
+                report.remaining or 0,
+            )
+        except Exception as exc:
+            logger.warning(
+                "[SUMMARY_HYBRID] drain while disabled did not complete: %s", exc
+            )
+
+    async def _stop_summary_hybrid(self) -> None:
+        """Stop the writer and write pending profiles (bounded)."""
+        task = self._summary_persist_task
+        self._summary_persist_task = None
+        if task:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        if not self.user_summary_service.hybrid_enabled:
+            return
+        timeout = float(getattr(self.config, "summary_hybrid_flush_timeout_s", 20))
+        try:
+            report = await asyncio.wait_for(
+                self.user_summary_service.hybrid_store.flush(timeout), timeout=timeout + 5
+            )
+            log = logger.warning if report.remaining else logger.info
+            log(
+                "[SUMMARY_HYBRID] Shutdown flush: %d attempted, %s still pending",
+                len(report.outcomes),
+                report.remaining,
+            )
+        except Exception as exc:
+            logger.warning("[SUMMARY_HYBRID] Shutdown flush did not complete: %s", exc)
+
+    async def _summary_persist_worker(self) -> None:
+        """Periodically write dirty profiles from Redis to Oracle.
+
+        A separate loop from the consolidation sweep, which can spend
+        minutes on model calls and would delay durability.
+        """
+        interval = max(1, int(getattr(self.config, "summary_hybrid_persist_interval_s", 10)))
+        store = self.user_summary_service.hybrid_store
+        logger.info("[SUMMARY_HYBRID] Profile writer started (every %ds)", interval)
+        while not self._shutting_down:
+            try:
+                await asyncio.sleep(interval)
+                if self._shutting_down:
+                    break
+                report = await store.persist_due()
+                if report.outcomes:
+                    logger.info(
+                        "[SUMMARY_HYBRID] Writer pass: %s",
+                        {o: report.count(o) for o in set(report.outcomes.values())},
+                    )
+            except asyncio.CancelledError:
+                break
+            except Exception as exc:
+                logger.warning("[SUMMARY_HYBRID] Writer pass failed: %s", exc)
+
+    # ------------------------------------------------------------------
+    # CONVERSATION SUMMARY (hybrid): see conversation_summary_store.py
+    # ------------------------------------------------------------------
+
+    @property
+    def conversation_summary_hybrid_enabled(self) -> bool:
+        """True when CONVERSATION_SUMMARY_HYBRID_ENABLED is on."""
+        return bool(getattr(self.config, "conversation_summary_hybrid_enabled", False))
+
+    @property
+    def conversation_summary_store(self) -> Any:
+        """The Redis + Oracle conversation-summary store, created on first use."""
+        store = getattr(self, "_conversation_summary_store", None)
+        if store is None:
+            from apex_backend.infrastructure import redis_store
+            from apex_backend.episodic_memory.conversation_summary_store import (
+                HybridConversationSummaryStore,
+            )
+
+            store = self._conversation_summary_store = HybridConversationSummaryStore.from_config(
+                self.config,
+                oracle_dal=self.oracle_dal,
+                redis_factory=lambda: redis_store.get_redis(),
+            )
+        return store
+
+    # ------------------------------------------------------------------
+    # PAST-CONVERSATION SEARCH: see raw_turn_store.py
+    # ------------------------------------------------------------------
+
+    @property
+    def raw_turn_store(self) -> Any:
+        """The Redis copy of the backend's raw turns, created on first use."""
+        store = getattr(self, "_raw_turn_store", None)
+        if store is None:
+            from apex_backend.infrastructure import redis_store
+            from apex_backend.episodic_memory.raw_turn_store import RawTurnStore
+
+            store = self._raw_turn_store = RawTurnStore(
+                redis_factory=lambda: redis_store.get_redis(),
+                ttl_s=int(getattr(self.config, "redis_conversation_ttl_s", 864000)),
+                max_turns_per_conversation=int(
+                    getattr(self.config, "raw_turn_redis_max_turns", 500)
+                ),
+            )
+        return store
+
+    async def search_raw_turns(
+        self, login_id: str, query: str, conversation_id: Optional[str] = None
+    ) -> str:
+        """Search the user's own earlier messages by keyword; text for the model.
+
+        The current conversation first, then older ones; Redis first, Oracle
+        for what Redis does not hold (expired conversations, turns from
+        before the Redis copy existed). Only login_id's turns are read: the
+        caller has verified that login_id is the user.
+        """
+        from apex_backend.episodic_memory import raw_turn_store as rts
+
+        max_turns = max(1, int(getattr(self.config, "raw_turn_search_max_turns", 5)))
+        max_chars = max(500, int(getattr(self.config, "raw_turn_search_max_chars", 3000)))
+        keywords = rts.extract_keywords(query)
+        if not keywords:
+            return rts.format_results(query, [], keywords, conversation_id, max_chars)
+        store = self.raw_turn_store
+        hits: List[Dict[str, Any]] = []
+        seen = set()
+
+        def add(turns: List[Dict[str, Any]]) -> None:
+            for turn in rts.rank(turns, keywords):
+                key = (turn["conversation_id"], turn["ts"])
+                if key not in seen and len(hits) < max_turns:
+                    seen.add(key)
+                    hits.append(turn)
+
+        sources = []
+        # 1. The current conversation: Redis, else Oracle.
+        if conversation_id:
+            held = await store.get_turns(login_id, [conversation_id]) or {}
+            current = held.get(conversation_id)
+            if current is None:
+                current = await self._oracle_turns(login_id, conversation_id)
+                sources.append("oracle:current")
+            else:
+                sources.append("redis:current")
+            add(current)
+        # 2. Older conversations held in Redis.
+        if len(hits) < max_turns:
+            older = [c for c in await store.recent_conversations(login_id, 50)
+                     if c != conversation_id]
+            if older:
+                held = await store.get_turns(login_id, older) or {}
+                add([t for turns in held.values() for t in turns])
+                sources.append(f"redis:{len(held)}")
+        # 3. Oracle: everything else (it never expires).
+        if len(hits) < max_turns:
+            found = await self.oracle_dal.search_turns_by_keywords(login_id, keywords, limit=100)
+            if found:
+                current_first = [t for t in found if t["conversation_id"] == conversation_id]
+                add(current_first)
+                add([t for t in found if t["conversation_id"] != conversation_id])
+            sources.append(f"oracle:{len(found or [])}")
+        logger.info(
+            "[RAW_TURNS] search login=%s conversation=%s keywords=%s hits=%d sources=%s",
+            login_id, conversation_id, keywords, len(hits), sources,
+        )
+        return rts.format_results(query, hits, keywords, conversation_id, max_chars)
+
+    async def _oracle_turns(self, login_id: str, conversation_id: str) -> List[Dict[str, Any]]:
+        """One conversation's raw turns from Oracle, as raw_turn_store turns."""
+        try:
+            rows = await self.oracle_dal.get_memories_by_conversation(
+                conversation_id=conversation_id, login_id=login_id, limit=1000,
+            )
+        except Exception:
+            return []
+        turns: Dict[int, Dict[str, Any]] = {}
+        for row in rows:
+            if row.role not in ("user", "assistant"):
+                continue
+            content = row.content.read() if hasattr(row.content, "read") else row.content
+            turn = turns.setdefault(int(row.timestamp_ms or 0), {
+                "conversation_id": conversation_id, "ts": int(row.timestamp_ms or 0),
+                "user": "", "assistant": "",
+            })
+            if not turn[row.role]:
+                turn[row.role] = str(content or "").strip()
+        return list(turns.values())
+
+    async def _select_conversation_summaries(
+        self,
+        login_id: str,
+        query_text: str,
+        current_conversation_id: Optional[str],
+    ) -> "tuple[Optional[str], List[Dict[str, Any]]]":
+        """Current conversation summary and previous ones that fit the budget.
+
+        All cached summaries (up to the window size) are candidates. The
+        current conversation comes first; previous ones are ranked by keyword
+        overlap with the query, then by recency. No model call. Each summary
+        is capped at 4000 characters, as before; the total at
+        conversation_summary_context_max_chars.
+        """
+        store = self.conversation_summary_store
+        window = await store.get_window(login_id)
+        candidates = list(window.summaries)
+        current = None
+        if current_conversation_id:
+            current = next(
+                (s for s in candidates if s["conversation_id"] == current_conversation_id),
+                None,
+            )
+            if current is None:  # older than the window, or a cache miss
+                current = await store.get_summary(login_id, current_conversation_id)
+            candidates = [
+                s for s in candidates if s["conversation_id"] != current_conversation_id
+            ]
+
+        budget = max(0, int(getattr(self.config, "conversation_summary_context_max_chars", 12000)))
+        current_text = None
+        if current:
+            current_text = current["summary"][: min(4000, budget)] or None
+            budget -= len(current_text or "")
+        ranked = sorted(
+            candidates,
+            key=lambda s: (
+                self._lexical_score(query_text, f"{s.get('topic') or ''} {s['summary']}"),
+                s["activity_ms"],
+            ),
+            reverse=True,
+        )
+        selected: List[Dict[str, Any]] = []
+        for summary in ranked:
+            text = summary["summary"][:4000]
+            if len(text) > budget:
+                continue
+            selected.append({"role": "summary", "content": text})
+            budget -= len(text)
+        logger.info(
+            "[MEMORY CONTEXT] source=conversation_summary_hybrid/%s login=%s window=%d "
+            "current=%s selected=%d",
+            window.source, login_id, len(window.summaries), current is not None, len(selected),
+        )
+        return current_text, selected
+
+    async def _save_conversation_summary(self, **fields: Any) -> bool:
+        """Save a consolidated summary (upsert_conversation_summary fields).
+
+        Hybrid on: Redis first, Oracle follows in the background. A Redis
+        failure falls back to the direct Oracle write used when it is off.
+        """
+        if not self.conversation_summary_hybrid_enabled:
+            return await self.oracle_dal.upsert_conversation_summary(**fields)
+
+        from apex_backend.episodic_memory.conversation_summary_store import (
+            COMMITTED,
+            STALE,
+            UNCHANGED,
+            build_record,
+        )
+
+        login_id, conversation_id = fields["login_id"], fields["conversation_id"]
+        store = self.conversation_summary_store
+        record = build_record(
+            login_id,
+            conversation_id,
+            fields["summary_content"],
+            fields.get("topic"),
+            fields["source_turn_count"],
+            fields["consolidated_through_ts_ms"],
+            fields["summary_timestamp_ms"],
+            fields.get("model_name"),
+        )
+        try:
+            result = await store.commit(login_id, conversation_id, record)
+            if result.status in (COMMITTED, UNCHANGED, STALE):
+                logger.info(
+                    "[CONV_SUMMARY_HYBRID] %s conversation=%s login=%s rev=%s",
+                    result.status, conversation_id, login_id, result.revision,
+                )
+                return True
+            logger.warning(
+                "[CONV_SUMMARY_HYBRID] Redis write %s for conversation=%s; writing Oracle directly",
+                result.status, conversation_id,
+            )
+        except Exception as exc:
+            logger.warning(
+                "[CONV_SUMMARY_HYBRID] Redis write failed for conversation=%s; "
+                "writing Oracle directly: %s", conversation_id, exc,
+            )
+        saved = await self.oracle_dal.upsert_conversation_summary(**fields)
+        if saved:
+            try:
+                await store.invalidate(login_id, conversation_id)
+            except Exception:
+                pass  # Redis down: reads use Oracle until it is back
+        return saved
+
+    async def _load_conversation_summary(
+        self, login_id: str, conversation_id: str
+    ) -> Optional[Dict[str, Any]]:
+        """The stored summary to update (Redis first when the hybrid store is on).
+
+        Raises when it cannot be read, so a read failure never restarts the
+        summary from only the newest turns.
+        """
+        if self.conversation_summary_hybrid_enabled:
+            return await self.conversation_summary_store.get_summary(
+                login_id, conversation_id, strict=True
+            )
+        return await self.oracle_dal.get_conversation_summary_state(login_id, conversation_id)
+
+    async def _merge_conversation_summary(
+        self, conversation_id: str, previous: str, transcript_lines: List[str]
+    ) -> Optional[str]:
+        """Fold new transcript lines into the summary, one chunk per model call.
+
+        Returns the updated summary (at most
+        memory_conversation_summary_max_chars), or None when a model call
+        gave no usable text; nothing is saved then.
+        """
+        limit = max(200, int(getattr(self.config, "memory_conversation_summary_max_chars", 2000)))
+        chunk_chars = max(500, int(getattr(self.config, "memory_consolidation_chunk_chars", 5000)))
+        chunks: List[str] = []
+        current: List[str] = []
+        size = 0
+        for line in transcript_lines:
+            line = line[:chunk_chars]
+            if current and size + len(line) + 1 > chunk_chars:
+                chunks.append("\n".join(current))
+                current, size = [], 0
+            current.append(line)
+            size += len(line) + 1
+        if current:
+            chunks.append("\n".join(current))
+
+        from apex_backend.libs.llm import chat as llm_chat
+
+        summary = previous.strip()
+        for number, chunk in enumerate(chunks, 1):
+            # Room left under the cap for this chunk's text (some minimum,
+            # or a long summary could not grow at all; shortened below), and
+            # at most what one reply can hold.
+            room = max(400, limit - len(summary) - 1) if summary else limit
+            room = min(room, self._SUMMARY_ADDITION_MAX_CHARS)
+            # The model sees only the latest part of a long summary: it is
+            # context for the new text, which the code appends to the whole
+            # summary. The full text would not fit the model's context window
+            # (4096 tokens with the local model) next to a chunk of turns.
+            context = self._summary_tail(summary, self._SUMMARY_CONTEXT_CHARS)
+            messages = [
+                {"role": "system", "content": _CONVERSATION_SUMMARY_PROMPT.format(limit=room)},
+                {
+                    "role": "user",
+                    "content": f"Current summary:\n{context or '(none yet)'}\n\nNew messages:\n{chunk}",
+                },
+            ]
+            try:
+                raw = await asyncio.to_thread(
+                    llm_chat, messages, 0.0, 1024, call_site="memory_consolidate"
+                )
+            except Exception as exc:
+                logger.warning(
+                    "Conversation consolidation LLM call failed for %s: %s", conversation_id, exc
+                )
+                return None
+            addition = self._clean_summary_text(raw)
+            shown = context.lstrip("\u2026 ")
+            if summary and shown and addition.startswith(shown):
+                # The model returned the summary it was shown after all.
+                addition = addition[len(shown):].strip()
+                if not addition:
+                    logger.info(
+                        "Consolidation chunk %d/%d conversation=%s added nothing new",
+                        number, len(chunks), conversation_id,
+                    )
+                    continue
+            if not addition:
+                logger.warning(
+                    "Consolidation chunk %d/%d conversation=%s: no usable model text",
+                    number, len(chunks), conversation_id,
+                )
+                return None
+            # The stored summary is kept word for word; only the cap below
+            # can shorten it.
+            text = f"{summary} {addition}".strip() if summary else addition
+            if len(text) > limit:
+                text = await self._shorten_summary(text, limit, llm_chat)
+            logger.info(
+                "Consolidation chunk %d/%d conversation=%s previous_length=%d summary_length=%d",
+                number, len(chunks), conversation_id, len(summary), len(text),
+            )
+            if not text:
+                return None
+            summary = self._cap_summary_text(text, limit)
+        return summary or None
+
+    # Longest text the model is asked to add for one chunk of turns (one
+    # reply of 1024 tokens), and how much of the stored summary it is shown.
+    _SUMMARY_ADDITION_MAX_CHARS = 3000
+    _SUMMARY_CONTEXT_CHARS = 3000
+    # Shortening works on pieces of this size, each in its own model call,
+    # so every request and reply fits a 4096-token context window.
+    _SUMMARY_SHORTEN_PIECE_CHARS = 5000
+
+    @staticmethod
+    def _summary_tail(summary: str, max_chars: int) -> str:
+        """The summary, or its last max_chars from a sentence start, marked '\u2026'."""
+        if len(summary) <= max_chars:
+            return summary
+        tail = summary[-max_chars:]
+        start = tail.find(". ")
+        if 0 <= start < max_chars // 2:
+            tail = tail[start + 2:]
+        return "\u2026 " + tail.strip()
+
+    @staticmethod
+    def _split_summary(text: str, size: int) -> List[str]:
+        """Split text into pieces of at most size characters, at sentence ends."""
+        pieces: List[str] = []
+        rest = text.strip()
+        while len(rest) > size:
+            cut = rest[:size]
+            end = max(cut.rfind(". "), cut.rfind("? "), cut.rfind("! "))
+            if end < size // 2:
+                end = cut.rfind(" ")
+            end = end + 1 if end > 0 else size
+            pieces.append(rest[:end].strip())
+            rest = rest[end:].strip()
+        if rest:
+            pieces.append(rest)
+        return pieces
+
+    async def _shorten_summary(self, text: str, limit: int, llm_chat: Any) -> str:
+        """Shorten an over-limit summary, piece by piece, to about 3/4 of limit.
+
+        Each piece keeps its place, so the oldest facts are condensed, not
+        dropped. A piece whose model call fails is kept as it is; the caller
+        caps what is still too long.
+        """
+        ratio = min(1.0, (limit * 0.75) / max(1, len(text)))
+        shortened: List[str] = []
+        for piece in self._split_summary(text, self._SUMMARY_SHORTEN_PIECE_CHARS):
+            target = max(100, int(len(piece) * ratio))
+            request = [
+                {"role": "system", "content": _CONVERSATION_SUMMARY_SHORTEN_PROMPT.format(limit=target)},
+                {"role": "user", "content": piece},
+            ]
+            try:
+                shorter = self._clean_summary_text(await asyncio.to_thread(
+                    llm_chat, request, 0.0, min(1800, target // 3 + 200),
+                    call_site="memory_consolidate_retry",
+                ))
+            except Exception:
+                shorter = ""
+            shortened.append(shorter if shorter and len(shorter) < len(piece) else piece)
+        return " ".join(shortened)
+
+    def _clean_summary_text(self, raw: Optional[str]) -> str:
+        """Model output as plain summary text; "" for errors, JSON or nothing."""
+        text = self._strip_model_thinking(raw or "")
+        if not text or text.startswith(("{", "[", "```")):
+            return ""
+        return re.sub(r"^(?:updated\s+)?summary\s*:\s*", "", text, flags=re.IGNORECASE).strip()
+
+    @staticmethod
+    def _cap_summary_text(text: str, limit: int) -> str:
+        """Hard cap at limit characters, ending at a sentence when possible."""
+        text = text.strip()
+        if len(text) <= limit:
+            return text
+        cut = text[:limit]
+        end = max(cut.rfind(". "), cut.rfind(".\n"), cut.rfind("? "), cut.rfind("! "))
+        if end >= limit // 2:
+            return cut[: end + 1].strip()
+        space = cut.rfind(" ")
+        return (cut[:space] if space > 0 else cut).strip()
+
+    async def _start_conversation_summary_hybrid(self) -> None:
+        """Start the conversation-summary writer, or drain leftovers when off.
+
+        Bounded by summary_hybrid_flush_timeout_s; never fails startup.
+        """
+        timeout = float(getattr(self.config, "summary_hybrid_flush_timeout_s", 20))
+        if self.conversation_summary_hybrid_enabled:
+            try:
+                removed = await asyncio.wait_for(
+                    self.conversation_summary_store.purge_clean(), timeout=timeout
+                )
+                logger.info(
+                    "[CONV_SUMMARY_HYBRID] Enabled; dropped %d clean cached summaries", removed
+                )
+            except Exception as exc:
+                logger.warning(
+                    "[CONV_SUMMARY_HYBRID] Could not drop clean cached summaries at startup: %s",
+                    exc,
+                )
+            self._conv_summary_persist_task = asyncio.create_task(
+                self._conversation_summary_persist_worker()
+            )
+            return
+
+        if not getattr(self.config, "summary_hybrid_drain_on_disable", False):
+            return
+        try:
+            store = self.conversation_summary_store
+            if not await asyncio.wait_for(store.pending_count(), timeout=timeout):
+                return
+            report = await asyncio.wait_for(store.drain(timeout), timeout=timeout + 5)
+            logger.warning(
+                "[CONV_SUMMARY_HYBRID] drain while disabled: %d persisted, %d left pending",
+                report.count("persisted") + report.count("persisted_still_dirty"),
+                report.remaining or 0,
+            )
+        except Exception as exc:
+            logger.warning(
+                "[CONV_SUMMARY_HYBRID] drain while disabled did not complete: %s", exc
+            )
+
+    async def _stop_conversation_summary_hybrid(self) -> None:
+        """Stop the writer and write pending summaries (bounded)."""
+        task = getattr(self, "_conv_summary_persist_task", None)
+        self._conv_summary_persist_task = None
+        if task:
+            task.cancel()
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
+        if not self.conversation_summary_hybrid_enabled:
+            return
+        timeout = float(getattr(self.config, "summary_hybrid_flush_timeout_s", 20))
+        try:
+            report = await asyncio.wait_for(
+                self.conversation_summary_store.flush(timeout), timeout=timeout + 5
+            )
+            log = logger.warning if report.remaining else logger.info
+            log(
+                "[CONV_SUMMARY_HYBRID] Shutdown flush: %d attempted, %s still pending",
+                len(report.outcomes),
+                report.remaining,
+            )
+        except Exception as exc:
+            logger.warning("[CONV_SUMMARY_HYBRID] Shutdown flush did not complete: %s", exc)
+
+    async def _conversation_summary_persist_worker(self) -> None:
+        """Periodically write pending conversation summaries to Oracle."""
+        interval = max(
+            1, int(getattr(self.config, "conversation_summary_hybrid_persist_interval_s", 10))
+        )
+        store = self.conversation_summary_store
+        logger.info("[CONV_SUMMARY_HYBRID] Summary writer started (every %ds)", interval)
+        while not self._shutting_down:
+            try:
+                await asyncio.sleep(interval)
+                if self._shutting_down:
+                    break
+                report = await store.persist_due()
+                if report.outcomes:
+                    logger.info(
+                        "[CONV_SUMMARY_HYBRID] Writer pass: %s",
+                        {o: report.count(o) for o in set(report.outcomes.values())},
+                    )
+            except asyncio.CancelledError:
+                break
+            except Exception as exc:
+                logger.warning("[CONV_SUMMARY_HYBRID] Writer pass failed: %s", exc)
+
     async def _consolidation_sweep_worker(self) -> None:
         """Periodic background sweep: idle-conversation consolidation +
         optional stale-memory TTL purge.
@@ -1346,19 +2070,46 @@ class MemoryManager:
 
     async def _run_consolidation_sweep(self) -> None:
         """Find idle, unconsolidated conversations and consolidate each."""
-        idle_cutoff_ms = int(
-            (time.time() - self.config.memory_conversation_idle_s) * 1000
-        )
+        now = time.time()
+        idle_cutoff_ms = int((now - self.config.memory_conversation_idle_s) * 1000)
+        # Conversations whose last attempt did not complete are retried with
+        # backoff, so a short sweep interval does not repeat model calls.
+        # A new turn (different last_turn_ts) makes them eligible at once.
+        attempts = getattr(self, "_consolidation_attempts", None)
+        if attempts is None:
+            attempts = self._consolidation_attempts = {}
+        # Forget entries long past due (keeps the escalation while relevant).
+        for cid in [c for c, (_, due, _) in attempts.items() if due + 900 <= now]:
+            del attempts[cid]
+        backing_off = sum(1 for _, due, _ in attempts.values() if due > now)
+        batch_size = self.config.memory_consolidation_sweep_batch_size
         try:
             candidates = await self.oracle_dal.get_idle_unconsolidated_conversations(
                 idle_cutoff_ms=idle_cutoff_ms,
-                limit=self.config.memory_consolidation_sweep_batch_size,
+                limit=batch_size + backing_off,
             )
         except Exception as exc:
             logger.warning("Failed to fetch idle conversations: %s", exc)
             return
 
+        retry_base = max(1, int(getattr(self.config, "memory_consolidation_retry_s", 60)))
+        processed = 0
         for candidate in candidates:
+            cid = candidate["conversation_id"]
+            previous = attempts.get(cid)
+            if previous and previous[0] == candidate["last_turn_ts"] and previous[1] > now:
+                continue
+            if processed >= batch_size:
+                break
+            processed += 1
+            count = previous[2] + 1 if previous and previous[0] == candidate["last_turn_ts"] else 1
+            # Recorded before the attempt; a successful consolidation leaves
+            # the candidate list, so the entry is never consulted again.
+            attempts[cid] = (
+                candidate["last_turn_ts"],
+                now + min(retry_base * 2 ** (count - 1), 900),
+                count,
+            )
             try:
                 await self._consolidate_conversation(
                     conversation_id=candidate["conversation_id"],
@@ -1375,135 +2126,119 @@ class MemoryManager:
     async def _consolidate_conversation(
         self, conversation_id: str, login_id: str, last_turn_ts: int
     ) -> None:
-        """Collapse a now-idle conversation's turns into one summary.
+        """Update an idle conversation's summary with its new turns.
 
-        Fetches the full raw-turn transcript, runs a single LLM call over
-        the whole conversation (vs. the per-turn extraction that already ran
-        while it was active), and supersedes any per-turn episodic summaries
-        for this conversation with the one consolidated result - keeps
-        retrieval candidates clean (one entry per conversation instead of
-        one per turn) without losing the immediate, low-latency availability
-        the per-turn path already provides while a conversation is live.
+        Merges the stored summary with the raw turns added since it was
+        written (capped at memory_conversation_summary_max_chars), and
+        supersedes any per-turn episodic summaries for this conversation
+        with the one consolidated result - keeps retrieval candidates clean
+        (one entry per conversation instead of one per turn).
         """
-        # Oracle stores the raw turns and exposes the conversation lookup used here.
+        # The stored summary is updated, not regenerated: it is merged with
+        # the turns added since it was written (consolidated_through_ts_ms).
+        # Each model request holds the summary plus one chunk of new turns,
+        # so it fits the model's context window. Sending the full transcript
+        # did not: the model silently lost the start of the conversation.
+        try:
+            existing = await self._load_conversation_summary(login_id, conversation_id)
+        except Exception as exc:
+            logger.warning(
+                "Could not read the stored summary of conversation=%s; leaving it "
+                "eligible for retry: %s", conversation_id, exc,
+            )
+            return
+        existing = existing or {}
+        previous_text = str(existing.get("summary") or "").strip()
+        since_ms = int(existing.get("consolidated_through_ts_ms") or 0) if previous_text else 0
+
+        fetch_limit = 200
         try:
             turns = await self.oracle_dal.get_memories_by_conversation(
-                conversation_id=conversation_id, login_id=login_id, limit=200,
+                conversation_id=conversation_id, login_id=login_id, limit=fetch_limit,
+                after_timestamp_ms=since_ms or None,
             )
-            raw_turns = [t for t in turns if (t.memory_type or "turn") == "turn"]
         except Exception as exc:
             logger.warning(
                 "Failed to fetch Oracle turns for consolidation of %s: %s",
                 conversation_id, exc,
             )
             return
+        # Only user/assistant messages. Per-turn summaries (ROLE system) were
+        # stored with MEMORY_TYPE NULL, which reads back as "turn".
+        raw_turns = [
+            t for t in turns
+            if (t.memory_type or "turn") == "turn" and t.role in ("user", "assistant")
+        ]
+        if len(turns) >= fetch_limit and raw_turns:
+            # More rows than fetched: the last turn may be incomplete, so it
+            # is left for the next pass.
+            last_ts = raw_turns[-1].timestamp_ms
+            raw_turns = [t for t in raw_turns if t.timestamp_ms != last_ts] or raw_turns
 
         if not raw_turns:
-            logger.warning("No Oracle turns found for consolidation conversation=%s; leaving eligible for retry", conversation_id)
+            if previous_text and since_ms >= int(last_turn_ts or 0):
+                await self.oracle_dal.mark_conversation_consolidated(conversation_id, last_turn_ts)
+                logger.info(
+                    "Conversation=%s has no turns after its stored summary; marked consolidated",
+                    conversation_id,
+                )
+            else:
+                logger.warning("No Oracle turns found for consolidation conversation=%s; leaving eligible for retry", conversation_id)
             return
 
-        max_chars = self.config.memory_consolidation_max_chars
+        # New turns in order, whole turns only, at most
+        # memory_consolidation_max_chars per pass; the rest follows next pass.
+        max_chars = max(1, int(self.config.memory_consolidation_max_chars))
         transcript_lines: List[str] = []
         total_chars = 0
-        # Prioritize the latest turns when the transcript exceeds the limit.
-        for turn in reversed(raw_turns):
-            content = turn.content
-            if hasattr(content, "read"):
-                content = content.read()
-            content = str(content or "").strip()
-            if not content:
-                continue
-            line = f"{turn.role}: {content}"
-            total_chars += len(line)
-            if total_chars > max_chars:
-                if not transcript_lines and max_chars > 0:
-                    transcript_lines.append(line[:max_chars])
+        through_ms = since_ms
+        processed = 0
+        index = 0
+        while index < len(raw_turns):
+            turn_ts = raw_turns[index].timestamp_ms
+            group = []
+            while index < len(raw_turns) and raw_turns[index].timestamp_ms == turn_ts:
+                group.append(raw_turns[index])
+                index += 1
+            group_lines = []
+            for turn in group:
+                content = turn.content
+                if hasattr(content, "read"):
+                    content = content.read()
+                content = str(content or "").strip()
+                if content:
+                    group_lines.append(f"{turn.role}: {content}")
+            size = sum(len(line) + 1 for line in group_lines)
+            if transcript_lines and total_chars + size > max_chars:
                 break
-            transcript_lines.append(line)
+            transcript_lines.extend(group_lines)
+            total_chars += size
+            processed += len(group)
+            if turn_ts is not None:
+                through_ms = int(turn_ts)
 
-        transcript = "\n".join(reversed(transcript_lines)).strip()
-        if not transcript:
+        if not transcript_lines:
             logger.warning("Empty transcript for consolidation conversation=%s; leaving eligible for retry", conversation_id)
             return
 
-        messages = [
-            {"role": "system", "content": _CONSOLIDATION_SYSTEM_PROMPT},
-            {"role": "user", "content": transcript},
-        ]
-
-        try:
-            from apex_backend.libs.llm import chat as llm_chat
-
-            raw = await asyncio.to_thread(llm_chat, messages, 0.0, 1024, call_site="memory_consolidate")
-            parsed = self._parse_extraction_json(raw or "")
-            data = parsed or {}
-            logger.info(
-                "Consolidation response conversation=%s length=%d json_parsed=%s summary_present=%s",
-                conversation_id, len(raw or ""), parsed is not None,
-                bool(data.get("episodic_summary")),
-            )
-            if not isinstance(data.get("episodic_summary"), str) or not data["episodic_summary"].strip():
-                retry_messages = [
-                    {"role": "system", "content": "Summarize the conversation faithfully in one short paragraph. Return only the summary, with no JSON, commentary, or invented details."},
-                    {"role": "user", "content": transcript},
-                ]
-                retry = await asyncio.to_thread(llm_chat, retry_messages, 0.0, 512, call_site="memory_consolidate_retry")
-                retry_text = self._strip_model_thinking(retry or "").strip()
-                logger.info("Consolidation summary retry conversation=%s response_length=%d", conversation_id, len(retry_text))
-                if retry_text and not retry_text.startswith(("{", "[", "```")):
-                    data["episodic_summary"] = retry_text
-        except Exception as exc:
-            logger.warning(
-                "Conversation consolidation LLM call failed for %s: %s",
-                conversation_id, exc,
-            )
-            return
-
-        # Merge heuristic facts from user turns so persona survives prose responses
-        # heuristic_facts: List[Dict[str, Any]] = []
-        # for turn in raw_turns:
-        #     if (turn.role or "").lower() != "user":
-        #         continue
-        #     content = turn.content
-        #     if hasattr(content, "read"):
-        #         content = content.read()
-        #     heuristic_facts.extend(self._heuristic_persona_facts(str(content or "")))
-
-        # # Do not persist model-generated persona claims from consolidation:
-        # # they may be fabricated and this path cannot verify their provenance.
-        # profile_facts = self._merge_profile_facts([], heuristic_facts)
-        # if profile_facts:
-        #     try:
-        #         await self.oracle_dal.upsert_persona_facts(login_id, profile_facts)
-        #         try:
-        #             refreshed = await self.oracle_dal.get_persona_facts(
-        #                 login_id=login_id,
-        #                 limit=self.config.memory_persona_max_facts,
-        #             )
-        #             if refreshed:
-        #                 await self._store_persona_facts_in_redis(login_id, refreshed)
-        #         except Exception:
-        #             pass
-        #     except Exception as exc:
-        #         logger.warning(
-        #             "Failed to upsert persona facts during consolidation "
-        #             "for login=%s: %s",
-        #             login_id, exc,
-        #         )
-
-        summary_value = data.get("episodic_summary")
-        summary = summary_value.strip() if isinstance(summary_value, str) else ""
+        summary = await self._merge_conversation_summary(
+            conversation_id, previous_text, transcript_lines
+        )
         if not summary:
             logger.warning("Empty conversation summary; leaving conversation=%s eligible for retry", conversation_id)
             return
+        data = {"topic": existing.get("topic")}
+        source_turn_count = processed + (
+            int(existing.get("source_turn_count") or 0) if previous_text else 0
+        )
         try:
-            saved = await self.oracle_dal.upsert_conversation_summary(
+            saved = await self._save_conversation_summary(
                 login_id=login_id,
                 conversation_id=conversation_id,
                 summary_content=summary,
                 topic=data.get("topic"),
-                source_turn_count=len(raw_turns),
-                consolidated_through_ts_ms=last_turn_ts,
+                source_turn_count=source_turn_count,
+                consolidated_through_ts_ms=through_ms,
                 summary_timestamp_ms=int(time.time() * 1000),
                 model_name="memory-consolidation",
             )
@@ -1541,9 +2276,14 @@ class MemoryManager:
 
             await self._upsert_episodic_summary(login_id, conversation_id, summary)
 
+        # Not marked when turns are left for the next pass (through_ms is
+        # then older than the conversation's last turn).
         await self.oracle_dal.mark_conversation_consolidated(
-            conversation_id, last_turn_ts
+            conversation_id, through_ms
         )
+        if through_ms < int(last_turn_ts or 0):
+            # Progress was saved: the next sweep continues without backoff.
+            getattr(self, "_consolidation_attempts", {}).pop(conversation_id, None)
 
         # Retain raw turns so later summaries can include earlier conversation.
         # Deleting them here would make a subsequent update overwrite the full
@@ -2246,31 +2986,29 @@ class MemoryManager:
         ai_message: str,
         has_unanalyzed_attachments: bool = False,
         confidence: Optional[float] = None,
-    ) -> None:
+    ) -> bool:
         """Extract, cache, and persist durable user facts for one turn."""
         if not self.config.summary_enabled:
-            return
+            return False
         if self._is_trivial_turn(human_message):
-            return
+            return False
         if (
             has_unanalyzed_attachments
             and self.config.memory_gate_unanalyzed_attachments
         ):
-            return
+            return False
         if (
             self.config.memory_min_confidence_to_summarize > 0
             and confidence is not None
             and confidence < self.config.memory_min_confidence_to_summarize
         ):
-            return
+            return False
         try:
-            await self.user_summary_service.update_from_turn(
+            return await self.user_summary_service.update_from_turn(
                 login_id=login_id,
                 human_message=human_message,
                 ai_message=ai_message,
             )
-            # if changed:
-            #     await self.user_summary_service.persist(login_id)
         except Exception as exc:
             logger.warning(
                 "[SESSION_SUMMARY] Failed to update user summary for login=%s: %s",
@@ -2278,6 +3016,7 @@ class MemoryManager:
                 exc,
                 exc_info=True,
             )
+            return False
 
     async def _process_ingest(
         self,
@@ -2402,13 +3141,15 @@ class MemoryManager:
         # User-profile summaries are independent of episodic vector
         # summarization. They are updated after the response and before the
         # next request can retrieve memory.
-        await self._update_user_summary(
-            login_id=login_id,
-            human_message=human_message,
-            ai_message=ai_message,
-            has_unanalyzed_attachments=bool(has_unanalyzed),
-            confidence=turn_confidence,
-        )
+        profile_updated = False
+        if item.get("update_profile", True):
+            profile_updated = await self._update_user_summary(
+                login_id=login_id,
+                human_message=human_message,
+                ai_message=ai_message,
+                has_unanalyzed_attachments=bool(has_unanalyzed),
+                confidence=turn_confidence,
+            )
 
         # CHECK 4: Summarization enabled + extraction
         extraction = None
@@ -2466,23 +3207,22 @@ class MemoryManager:
                     "conversation_id": conversation_id
                 }
             )
+            if (
+                not profile_updated
+                and self.config.summary_enabled
+                and item.get("update_profile", True)
+            ):
+                try:
+                    await self.user_summary_service.update_from_profile_facts(
+                        login_id=login_id,
+                        profile_facts=extraction.get("profile_facts") or [],
+                    )
+                except Exception:
+                    logger.warning(
+                        "[SESSION_SUMMARY] Extracted fact fallback failed for login=%s",
+                        login_id, exc_info=True,
+                    )
             await self._store_extraction(login_id, conversation_id, extraction)
-            # profile_facts = extraction.get("profile_facts") or []
-            # if profile_facts:
-            #     try:
-            #         summary_changed = await self.user_summary_service.update_from_profile_facts(
-            #             login_id=login_id,
-            #             profile_facts=profile_facts,
-            #         )
-            #         if summary_changed:
-            #             await self.user_summary_service.persist(login_id)
-            #     except Exception as exc:
-            #         logger.warning(
-            #             "[SESSION_SUMMARY] Failed to merge extracted facts for login=%s: %s",
-            #             login_id,
-            #             exc,
-            #             exc_info=True,
-            #         )
             return
 
         logger.info(
