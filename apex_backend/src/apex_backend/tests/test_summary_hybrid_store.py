@@ -370,7 +370,7 @@ class FakeOracle:
         row = self.rows.get(login_id)
         return None if row is None else deepcopy(row["json"])
 
-    async def upsert_user_summary(self, login_id, summary_json, summary_text):
+    async def upsert_user_summary(self, login_id, summary_json, summary_text, strict=False):
         self.upserts.append(deepcopy(summary_json))
         row = self.rows.get(login_id)
         self.rows[login_id] = {"json": deepcopy(summary_json), "text": summary_text,
@@ -839,6 +839,74 @@ async def test_flag_off_keeps_the_oracle_only_flow(install_llm):
     assert llm.calls == 1 and oracle.legacy_reads == 1
     assert oracle.upserts[0]["profile"]["designation"] == "Data Engineer"
     assert service._hybrid_store is None and redis.data == {}
+
+
+async def test_flag_off_retry_mode_raises_when_oracle_is_unavailable(install_llm):
+    """raise_on_oracle_failure: the caller queues the turn (oracle_retry_queue.py)."""
+    llm = install_llm(ops(DESIGNATION))
+    service, store, redis, oracle, _ = make_service(hybrid=False, existing={"profile": {}})
+
+    oracle._connected = False
+    with pytest.raises(user_summary.ProfileOracleUnavailable):
+        await service.update_from_turn(LOGIN, HUMAN, "ok", raise_on_oracle_failure=True)
+    assert llm.calls == 0  # no model call while Oracle is down
+
+    oracle._connected = True
+
+    async def failing_read(login_id):
+        raise RuntimeError("ORA-12541: no listener")
+
+    oracle.get_user_summary_json = failing_read
+    with pytest.raises(user_summary.ProfileOracleUnavailable):
+        await service.update_from_turn(LOGIN, HUMAN, "ok", raise_on_oracle_failure=True)
+    assert llm.calls == 0 and oracle.upserts == []
+
+
+def failing_upsert(error):
+    async def upsert(login_id, summary_json, summary_text, strict=False):
+        if strict:
+            from apex_backend.episodic_memory.oracle_dal import OracleDALError
+            raise OracleDALError(f"upsert_user_summary failed: {error}")
+        return False
+    return upsert
+
+
+async def test_flag_off_retry_mode_raises_with_the_changes_when_the_write_finds_oracle_down(
+        install_llm):
+    install_llm(ops(DESIGNATION), ops(DESIGNATION))
+    service, store, redis, oracle, _ = make_service(hybrid=False)
+    oracle.upsert_user_summary = failing_upsert("ORA-03113: end-of-file on communication channel")
+
+    with pytest.raises(user_summary.ProfileOracleUnavailable) as raised:
+        await service.update_from_turn(LOGIN, HUMAN, "ok", raise_on_oracle_failure=True)
+    assert raised.value.operations == [DESIGNATION]
+    # Without the flag the old behaviour stands: logged, False.
+    assert await service.update_from_turn(LOGIN, HUMAN, "ok") is False
+
+
+async def test_flag_off_retry_mode_does_not_retry_a_write_oracle_rejected(install_llm):
+    install_llm(ops(DESIGNATION))
+    service, store, redis, oracle, _ = make_service(hybrid=False)
+    oracle.upsert_user_summary = failing_upsert("ORA-12899: value too large for column")
+    assert await service.update_from_turn(LOGIN, HUMAN, "ok", raise_on_oracle_failure=True) is False
+
+
+async def test_queued_changes_apply_to_the_profile_stored_now(install_llm):
+    """A retry keeps changes made in the meantime and calls no model."""
+    llm = install_llm()
+    service, store, redis, oracle, _ = make_service(
+        hybrid=False, existing={"profile": {"company": "BGN"}})
+
+    assert await service.apply_operations(LOGIN, [DESIGNATION]) is True
+    profile = oracle.upserts[-1]["profile"]
+    assert (profile["designation"], profile["company"]) == ("Data Engineer", "BGN")
+    # Already applied (e.g. replayed twice): nothing to write.
+    assert await service.apply_operations(LOGIN, [DESIGNATION]) is False
+    assert len(oracle.upserts) == 1 and llm.calls == 0
+
+    oracle._connected = False
+    with pytest.raises(user_summary.ProfileOracleUnavailable):
+        await service.apply_operations(LOGIN, [COMPANY])
 
 
 async def test_flag_on_commits_to_redis_and_oracle_is_written_by_the_writer(install_llm):

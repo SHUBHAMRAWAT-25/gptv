@@ -801,11 +801,14 @@ def run_direct_chat(
             f"{intent_system}\n"
         )
     from apex_backend.episodic_memory import turn_search
-    # Past-conversation search (bound by chat.memory_integration for a verified user):
-    # a short decision call first, only for messages that refer to the user.
+    # Past-conversation search (bound by chat.memory_integration only after the
+    # user agreed to use earlier conversations): the words of the search the user
+    # agreed to, else a short decision call, only for messages that refer to the user.
     search_words = None
-    if turn_search.available() and turn_search.mentions_user(user_query):
-        search_words = _past_search_decision(effective_query, intent_system)
+    if turn_search.available():
+        search_words = turn_search.agreed_words()
+        if not search_words and turn_search.mentions_user(user_query):
+            search_words = _past_search_decision(effective_query, intent_system)
 
     messages = [{"role": "system", "content": system_prompt}]
     for msg in conversation_history[-10:]:

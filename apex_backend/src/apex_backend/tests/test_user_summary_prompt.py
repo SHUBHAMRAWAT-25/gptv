@@ -634,4 +634,5 @@ async def test_ingest_fact_fallback_respects_profile_gates(
     })
     assert fallback.await_count == int(fallback_expected)
     if fallback_expected:
-        fallback.assert_awaited_once_with(login_id=LOGIN, profile_facts=facts)
+        fallback.assert_awaited_once_with(
+            login_id=LOGIN, profile_facts=facts, raise_on_oracle_failure=False)

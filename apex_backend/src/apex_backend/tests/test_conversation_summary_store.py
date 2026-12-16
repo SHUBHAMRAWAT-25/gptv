@@ -549,31 +549,68 @@ def make_manager(enabled=True, max_chars=12000, window=20):
     return manager, store, redis, oracle
 
 
-async def test_context_has_current_and_relevant_previous_summaries():
+async def test_context_has_the_current_summary_but_never_earlier_ones():
+    """Earlier conversations need the user's consent (past_context.py)."""
     manager, store, redis, oracle = make_manager()
     oracle.put(LOGIN, "current", "We are designing the Redis cache.", 500)
     oracle.put(LOGIN, "budget", "Discussed the quarterly budget forecast.", 100)
-    oracle.put(LOGIN, "recent", "Talked about lunch plans.", 400)
 
     context = await manager.build_memory_context(
         LOGIN, "update the budget forecast", exclude_conversation_id="current")
 
-    assert "Summary of this conversation so far:\nWe are designing the Redis cache." in context
-    previous = context.split("Relevant context from previous conversations:")[1]
-    assert previous.index("quarterly budget") < previous.index("lunch plans")  # relevance first
+    assert context == "Summary of this conversation so far:\nWe are designing the Redis cache."
+    assert await manager.build_memory_context(LOGIN, "update the budget forecast") is None
 
 
-async def test_context_uses_all_window_summaries_within_budget():
-    manager, store, redis, oracle = make_manager(max_chars=50)
-    for i in range(20):
-        oracle.put(LOGIN, f"c{i}", f"summary number {i:02d}", 100 + i)  # 17 chars each
+async def test_past_candidates_share_words_with_the_query_best_first():
+    manager, store, redis, oracle = make_manager()
+    oracle.put(LOGIN, "current", "We are designing the budget cache.", 500)
+    oracle.put(LOGIN, "budget", "Discussed the quarterly budget forecast.", 100)
+    oracle.put(LOGIN, "partial", "Budget meeting moved.", 300)
+    oracle.put(LOGIN, "lunch", "Talked about lunch plans.", 400)
+    oracle.put(LOGIN, "refused", "The budget forecast for Q3.", 200)
 
-    context = await manager.build_memory_context(LOGIN, "anything")
-    assert context.count("Memory ") == 2  # 2 x 17 fits in 50, 3 does not
+    candidates = await manager.find_past_summary_candidates(
+        LOGIN, "update the budget forecast", "current", exclude_ids=["refused"])
 
-    manager.config.conversation_summary_context_max_chars = 12000
-    context = await manager.build_memory_context(LOGIN, "anything")
-    assert context.count("Memory ") == 20  # every cached summary can be used
+    # Not the current conversation, nothing without shared words, nothing refused.
+    assert [c["conversation_id"] for c in candidates] == ["budget", "partial"]
+    assert candidates[0]["keyword_score"] > candidates[1]["keyword_score"]
+
+
+async def test_past_candidates_respect_the_score_floor_and_limit():
+    manager, store, redis, oracle = make_manager()
+    for i in range(8):
+        oracle.put(LOGIN, f"c{i}", f"kafka consumer lag notes {i}", 100 + i)
+    oracle.put(LOGIN, "weak", "kafka", 50)
+
+    query = "kafka consumer lag fix again today please"  # 5 words count; c*: 3/5, weak: 1/5
+
+    async def ids():
+        return [c["conversation_id"] for c in
+                await manager.find_past_summary_candidates(LOGIN, query, None)]
+
+    manager.config.past_context_max_candidates = 3
+    assert await ids() == ["c7", "c6", "c5"]  # same score: newest first
+
+    manager.config.past_context_max_candidates = 20
+    assert (await ids())[-1] == "weak" and len(await ids()) == 9
+
+    manager.config.past_context_min_keyword_score = 0.5
+    assert "weak" not in await ids() and len(await ids()) == 8
+
+
+async def test_agreed_summaries_load_by_id_redis_first():
+    manager, store, redis, oracle = make_manager()
+    oracle.put(LOGIN, "a", "summary a", 100)
+    oracle.put(LOGIN, "b", "summary b", 200)
+    oracle.put(OTHER, "x", "bob's summary", 300)
+
+    loaded = await manager.load_conversation_summaries(LOGIN, ["b", "a", "missing", "x"])
+    assert [r["summary"] for r in loaded] == ["summary b", "summary a"]  # never Bob's
+    reads = oracle.reads
+    assert [r["summary"] for r in await manager.load_conversation_summaries(LOGIN, ["a"])] == ["summary a"]
+    assert oracle.reads == reads  # now cached in Redis
 
 
 async def test_context_needs_a_verified_identity():
@@ -605,11 +642,15 @@ async def test_flag_off_keeps_the_oracle_only_paths():
 
     async def list_candidates(**kwargs):
         calls.append(kwargs)
-        return [{"summary": "from oracle"}]
+        return [{"conversation_id": "old", "summary": "from oracle", "topic": "", "timestamp_ms": 1}]
 
     oracle.list_conversation_summary_candidates = list_candidates
-    context = await manager.build_memory_context(LOGIN, "q", exclude_conversation_id="c")
-    assert "from oracle" in context and calls[0]["limit"] == 3
+    # The prompt never carries earlier summaries; they are only consent candidates.
+    assert await manager.build_memory_context(LOGIN, "q", exclude_conversation_id="c") is None
+    assert calls == []
+    candidates = await manager.find_past_summary_candidates(LOGIN, "notes from oracle", "c")
+    assert [c["summary"] for c in candidates] == ["from oracle"]
+    assert calls[0]["limit"] == 3 and calls[0]["exclude_conversation_id"] == "c"
 
     assert await manager._save_conversation_summary(
         login_id=LOGIN, conversation_id="c1", summary_content="direct", topic=None,

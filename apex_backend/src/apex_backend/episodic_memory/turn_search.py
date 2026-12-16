@@ -2,9 +2,12 @@
 
 chat.memory_integration binds a searcher for the turn only when the request has a
 verified identity (profile_access, the same check that gates the user
-profile) and is not a temporary chat. The searcher is already tied to that
+profile), is not a temporary chat, and the user agreed to use their earlier
+conversations (past_context.py). The searcher is already tied to that
 login and conversation: the model supplies only the search words, so it can
 never read another user's messages. Unbound, the tool is not offered.
+When the user agreed to a search offer, the binding carries its words
+(agreed_words) and direct chat searches for them without a decision call.
 
 A context variable keeps the binding to the thread (and copied contexts)
 that runs this turn.
@@ -15,7 +18,7 @@ from __future__ import annotations
 import contextvars
 import logging
 import re
-from typing import Callable, Optional
+from typing import Callable, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
@@ -83,30 +86,39 @@ def memory_for_decision(intent_system: Optional[str]) -> str:
     return text[start:][:DECISION_MEMORY_CHARS] if start >= 0 else ""
 
 
-_searcher: "contextvars.ContextVar[Optional[Callable[[str], str]]]" = contextvars.ContextVar(
-    "apex_past_conversation_searcher", default=None
+_binding: "contextvars.ContextVar[Optional[Tuple[Callable[[str], str], Optional[str]]]]" = (
+    contextvars.ContextVar("apex_past_conversation_searcher", default=None)
 )
 
 
-def bind(searcher: Optional[Callable[[str], str]]) -> "contextvars.Token":
+def bind(
+    searcher: Optional[Callable[[str], str]], agreed_words: Optional[str] = None
+) -> "contextvars.Token":
     """Make the search available for this turn (None: not available)."""
-    return _searcher.set(searcher)
+    return _binding.set((searcher, (agreed_words or "").strip() or None) if searcher else None)
 
 
 def unbind(token: "contextvars.Token") -> None:
     try:
-        _searcher.reset(token)
+        _binding.reset(token)
     except Exception:
-        _searcher.set(None)
+        _binding.set(None)
 
 
 def available() -> bool:
-    return _searcher.get() is not None
+    return _binding.get() is not None
+
+
+def agreed_words() -> Optional[str]:
+    """Search words of the offer the user agreed to this turn, if any."""
+    binding = _binding.get()
+    return binding[1] if binding else None
 
 
 def search(query: str) -> str:
     """Run the bound search; a short explanation when it is not available or fails."""
-    searcher = _searcher.get()
+    binding = _binding.get()
+    searcher = binding[0] if binding else None
     if searcher is None:
         return "[ERROR] Searching past conversations is not available for this request."
     query = (query or "").strip()

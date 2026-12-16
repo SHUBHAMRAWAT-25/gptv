@@ -100,8 +100,9 @@ class EpisodicMemoryConfig:
     # Memory summarization / persona extraction settings
     memory_summarization_enabled: bool = True
     memory_persona_max_facts: int = 300
-    # Past conversation summaries injected per turn (build_memory_context);
-    # each is capped at 4000 characters there.
+    # Earlier conversation summaries read from Oracle per turn when the
+    # hybrid conversation-summary store is off; they are only candidates for
+    # a consent offer (past_context.py), never injected unasked.
     memory_recent_summary_limit: int = 20
     memory_extraction_max_chars: int = 60000
     memory_trivial_turn_min_chars: int = 1200000
@@ -172,6 +173,18 @@ class EpisodicMemoryConfig:
     raw_turn_search_max_chars: int = 3000     # text returned per search
     raw_turn_redis_max_turns: int = 500       # turns kept per conversation
 
+    # Earlier conversations need the user's consent (past_context.py): a turn
+    # gets no summaries of earlier conversations and no past-conversation
+    # search unless the backend found one that would help, asked the user,
+    # and the user agreed. Off: earlier conversations are never offered.
+    past_context_offer_enabled: bool = True
+    # Keyword prefilter before the model judges relevance: share of the
+    # message's words found in a summary (0..1). Higher = fewer judge calls.
+    past_context_min_keyword_score: float = 0.2
+    past_context_max_candidates: int = 5      # summaries shown to the judge
+    past_context_offer_ttl_s: int = 86400     # an unanswered offer expires
+    past_context_choice_ttl_s: int = 2592000  # agreed/refused, per conversation
+
     # Skip episodic extraction for turns whose "analysis" may be fabricated:
     # files attached but no content-reading tool actually ran, or the
     # agent's own confidence score is too low to trust.
@@ -216,6 +229,17 @@ class EpisodicMemoryConfig:
     # using a lightweight keyword-overlap signal, no separate lexical index)
     memory_hybrid_retrieval_enabled: bool = True
     memory_hybrid_vector_weight: float = 0.75
+
+    # Oracle outages (oracle_retry_queue.py): how often MemoryManager tries
+    # to create the Oracle pool when startup could not, and runs the writes
+    # that failed while Oracle was unavailable (turn messages, and profile
+    # updates when the hybrid profile store is off). A failed write is
+    # retried after the base delay, doubling up to the maximum, until it
+    # succeeds; queued writes are kept in Redis and never expire.
+    oracle_recovery_interval_s: int = 30
+    oracle_retry_base_s: int = 30
+    oracle_retry_max_s: int = 900
+    oracle_retry_batch_size: int = 100
 
     # Graceful degradation
     degradation_enabled: bool = True
@@ -461,8 +485,24 @@ class EpisodicMemoryConfig:
             ("raw_turn_search_max_turns", "RAW_TURN_SEARCH_MAX_TURNS"),
             ("raw_turn_search_max_chars", "RAW_TURN_SEARCH_MAX_CHARS"),
             ("raw_turn_redis_max_turns", "RAW_TURN_REDIS_MAX_TURNS"),
+            ("past_context_max_candidates", "PAST_CONTEXT_MAX_CANDIDATES"),
+            ("past_context_offer_ttl_s", "PAST_CONTEXT_OFFER_TTL_S"),
+            ("past_context_choice_ttl_s", "PAST_CONTEXT_CHOICE_TTL_S"),
+            ("oracle_recovery_interval_s", "ORACLE_RECOVERY_INTERVAL_S"),
+            ("oracle_retry_base_s", "ORACLE_RETRY_BASE_S"),
+            ("oracle_retry_max_s", "ORACLE_RETRY_MAX_S"),
+            ("oracle_retry_batch_size", "ORACLE_RETRY_BATCH_SIZE"),
         ):
             setattr(self, attr, int(os.environ.get(env_name, str(getattr(self, attr)))))
+        self.past_context_offer_enabled = self._bool_env(
+            "PAST_CONTEXT_OFFER_ENABLED", default=self.past_context_offer_enabled
+        )
+        self.past_context_min_keyword_score = float(
+            os.environ.get(
+                "PAST_CONTEXT_MIN_KEYWORD_SCORE",
+                str(self.past_context_min_keyword_score),
+            )
+        )
         self.memory_hybrid_retrieval_enabled = self._bool_env(
             "MEMORY_HYBRID_RETRIEVAL_ENABLED", default=True
         )

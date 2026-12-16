@@ -781,6 +781,27 @@ def _nonempty_facts(facts: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     ]
 
 
+class ProfileOracleUnavailable(Exception):
+    """Oracle could not be reached to read or write the profile (hybrid store off).
+
+    Raised with raise_on_oracle_failure=True so the caller can queue the
+    write until Oracle is back (oracle_retry_queue.py). operations is set
+    when the validated changes were already worked out (only the write
+    failed): the retry applies them without another model call. A write
+    Oracle refused for its data is not raised: it is logged, as before.
+    """
+
+    def __init__(self, message: str, operations: Optional[List[Dict[str, Any]]] = None):
+        super().__init__(message)
+        self.operations = operations
+
+
+def _oracle_unreachable(exc: BaseException) -> bool:
+    from apex_backend.episodic_memory.oracle_retry_queue import is_oracle_unreachable
+
+    return is_oracle_unreachable(exc)
+
+
 class UserSummaryService:
     """Redis session summary plus EM_USER_SUMMARY persistence."""
 
@@ -932,8 +953,15 @@ class UserSummaryService:
         login_id: str,
         human_message: str,
         ai_message: str,
+        raise_on_oracle_failure: bool = False,
     ) -> bool:
         """Apply this turn's profile changes to the stored summary.
+
+        raise_on_oracle_failure (hybrid store off): raise
+        ProfileOracleUnavailable when Oracle cannot be reached to read or
+        write the profile (before any model call when it is not connected),
+        instead of returning False. The update is never worked out on an
+        empty profile because the stored one could not be read.
 
         Runs after the user already has the reply. The model returns
         incremental operations ({"operations": [...]}); set, remove and move
@@ -961,6 +989,8 @@ class UserSummaryService:
                     exc,
                 )
                 return False
+        elif raise_on_oracle_failure:
+            existing_summary = await self._read_profile_or_raise(login_id)
         else:
             existing_summary = await self._get_session_summary(login_id)
         if existing_summary is None:
@@ -1101,6 +1131,8 @@ class UserSummaryService:
         if hybrid:
             return await self._commit_hybrid(login_id, operations)
 
+        if raise_on_oracle_failure:
+            return await self._write_profile_or_raise(login_id, updated_summary, operations)
         success = await self.oracle_dal.upsert_user_summary(
             login_id=login_id,
             summary_json=updated_summary,
@@ -1112,6 +1144,73 @@ class UserSummaryService:
                 login_id,
             )
         return success
+
+    async def _read_profile_or_raise(self, login_id: str) -> Optional[Dict[str, Any]]:
+        """Read the stored profile; ProfileOracleUnavailable if Oracle is unreachable."""
+        if not getattr(self.oracle_dal, "_connected", True):
+            raise ProfileOracleUnavailable("Oracle not connected")
+        try:
+            return await self._get_session_summary(login_id)
+        except Exception as exc:
+            if _oracle_unreachable(exc):
+                raise ProfileOracleUnavailable(f"profile read failed: {exc}") from exc
+            raise
+
+    async def _write_profile_or_raise(
+        self,
+        login_id: str,
+        summary: Dict[str, Any],
+        operations: List[Dict[str, Any]],
+    ) -> bool:
+        """Write the profile; ProfileOracleUnavailable (with operations) if unreachable."""
+        try:
+            success = await self.oracle_dal.upsert_user_summary(
+                login_id=login_id,
+                summary_json=summary,
+                summary_text=summary_to_text(summary),
+                strict=True,
+            )
+        except Exception as exc:
+            if _oracle_unreachable(exc):
+                raise ProfileOracleUnavailable(
+                    f"profile write failed: {exc}", operations=operations
+                ) from exc
+            logger.error(
+                "[SESSION_SUMMARY] Oracle rejected the profile write for login=%s: %s",
+                login_id, exc,
+            )
+            return False
+        return bool(success)
+
+    async def apply_operations(
+        self, login_id: str, operations: List[Dict[str, Any]]
+    ) -> bool:
+        """Apply already validated operations to the stored profile (hybrid store off).
+
+        Used to retry a profile write after an Oracle outage
+        (oracle_retry_queue.py): the operations are applied to the profile
+        stored now, so changes made in the meantime are kept, and no model
+        call is needed. Raises ProfileOracleUnavailable while Oracle is
+        unreachable. False when nothing changes or the operations no longer
+        apply.
+        """
+        if not operations:
+            return False
+        existing = await self._read_profile_or_raise(login_id)
+        current = _normalize_summary(existing) if existing else _empty_summary()
+        current.setdefault("profile", {})["login_id"] = login_id
+        result = _updates.apply_profile_update(current, {"operations": operations})
+        if not result.accepted:
+            logger.warning(
+                "[SESSION_SUMMARY] Queued profile changes no longer apply for login=%s: %s",
+                login_id, [(e.index, e.code, e.message) for e in result.errors],
+            )
+            return False
+        if not result.changed:
+            return False
+        summary = result.summary
+        summary.setdefault("profile", {})["login_id"] = login_id
+        return await self._write_profile_or_raise(login_id, summary, operations)
 
     async def _commit_hybrid(
         self, login_id: str, operations: List[Dict[str, Any]]
@@ -1171,16 +1270,20 @@ class UserSummaryService:
         self,
         login_id: str,
         profile_facts: List[Dict[str, Any]],
+        raise_on_oracle_failure: bool = False,
     ) -> bool:
         """Save validated additions when the profile updater could not save a turn.
 
         Use registered fact aliases only. Never replace existing values or
         bypass the registry's exclusions. Works with direct and hybrid storage.
+        raise_on_oracle_failure: as for update_from_turn (hybrid store off).
         """
         if not profile_facts:
             return False
         if self.hybrid_enabled:
             existing = (await self.hybrid_store.load(login_id)).profile
+        elif raise_on_oracle_failure:
+            existing = await self._read_profile_or_raise(login_id)
         else:
             existing = await self._get_session_summary(login_id)
         current = _normalize_summary(existing) if existing else _empty_summary()
@@ -1210,11 +1313,14 @@ class UserSummaryService:
             return False
         if self.hybrid_enabled:
             return await self._commit_hybrid(login_id, operations)
-        success = await self.oracle_dal.upsert_user_summary(
-            login_id=login_id,
-            summary_json=current,
-            summary_text=summary_to_text(current),
-        )
+        if raise_on_oracle_failure:
+            success = await self._write_profile_or_raise(login_id, current, operations)
+        else:
+            success = await self.oracle_dal.upsert_user_summary(
+                login_id=login_id,
+                summary_json=current,
+                summary_text=summary_to_text(current),
+            )
         if success:
             logger.info(
                 "[SESSION_SUMMARY] Saved %d extracted fact addition(s) to Oracle for login=%s",

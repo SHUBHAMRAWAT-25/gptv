@@ -345,6 +345,38 @@ class OracleDAL:
             )
             self._connected = False
     
+    @property
+    def configured(self) -> bool:
+        """Oracle credentials are set (a pool can be created, now or later)."""
+        return bool(self.dsn and self.user and self.password)
+
+    async def reconnect(self) -> bool:
+        """Create the pool if start() could not (Oracle was down at startup).
+
+        Called periodically by MemoryManager. Runs in a worker thread: pool
+        creation waits for the network and must not block the event loop.
+        Returns whether Oracle is connected now.
+        """
+        if self._connected or not self.configured:
+            return self._connected
+        try:
+            pool = await asyncio.to_thread(
+                oracledb.create_pool,
+                user=self.user,
+                password=self.password,
+                dsn=self.dsn,
+                min=self.min_connections,
+                max=self.pool_size,
+                increment=1,
+            )
+        except Exception as exc:
+            logger.warning("OracleDAL reconnect failed: %s", exc)
+            return False
+        self._pool = pool
+        self._connected = True
+        logger.info("OracleDAL reconnected: pool_size=%s", self.pool_size)
+        return True
+
     async def stop(self) -> None:
         """Close the connection pool."""
         if self._pool:
@@ -1490,15 +1522,20 @@ class OracleDAL:
         ]
 
     async def touch_conversation(
-        self, conversation_id: str, login_id: str, timestamp_ms: int
+        self, conversation_id: str, login_id: str, timestamp_ms: int, strict: bool = False
     ) -> None:
         """Record conversation activity for the idle-consolidation sweep.
 
         Cheap MERGE, called once per turn from the synchronous ingest path.
         Does not raise - a missed activity update just means this turn's
-        conversation is picked up on the next one instead.
+        conversation is picked up on the next one instead. strict=True
+        raises OracleDALError instead (the write is then retried, see
+        oracle_retry_queue.py). The activity time never moves back, so a
+        retried older turn cannot hide newer ones.
         """
         if not self._connected:
+            if strict:
+                raise OracleDALError("Oracle connection not available")
             return
         try:
             async with self._get_connection() as conn:
@@ -1509,7 +1546,8 @@ class OracleDAL:
                     USING (SELECT 1 FROM DUAL)
                     ON (dst.CONVERSATION_ID = :conversation_id)
                     WHEN MATCHED THEN
-                        UPDATE SET dst.LAST_MESSAGE_TIMESTAMP_MS = :timestamp_ms,
+                        UPDATE SET dst.LAST_MESSAGE_TIMESTAMP_MS =
+                                       GREATEST(NVL(dst.LAST_MESSAGE_TIMESTAMP_MS, 0), :timestamp_ms),
                                    dst.UPDATED_AT = SYSTIMESTAMP,
                                    -- a new turn needs a new conversation summary
                                    dst.CONSOLIDATED_AT = NULL
@@ -1531,6 +1569,8 @@ class OracleDAL:
                 conversation_id,
                 exc,
             )
+            if strict:
+                raise OracleDALError(f"touch_conversation failed: {exc}") from exc
 
     async def get_idle_unconsolidated_conversations(
         self, idle_cutoff_ms: int, limit: int = 20
@@ -2045,6 +2085,7 @@ class OracleDAL:
         login_id: str,
         summary_json: Dict[str, Any],
         summary_text: str,
+        strict: bool = False,
     ) -> bool:
         """Insert once, then update the existing EM_USER_SUMMARY row.
 
@@ -2052,6 +2093,10 @@ class OracleDAL:
         row.  Existing duplicate rows from the previous append-only behavior
         are not removed here; the latest row is updated until a data migration
         consolidates those historical duplicates.
+
+        A failure returns False; strict=True raises OracleDALError instead,
+        wrapping the driver error, so the caller can tell an unreachable
+        Oracle (retried, see oracle_retry_queue.py) from a rejected write.
         """
         local = self._local_sqlite()
         if local is not None:
@@ -2066,6 +2111,8 @@ class OracleDAL:
                 "upsert_user_summary skipped: Oracle not connected (login=%s)",
                 login_id,
             )
+            if strict:
+                raise OracleDALError("Oracle connection not available")
             return False
 
         json_str = json.dumps(summary_json, ensure_ascii=False)
@@ -2149,6 +2196,8 @@ class OracleDAL:
                     exc,
                     exc_info=True,
                 )
+                if strict:
+                    raise OracleDALError(f"upsert_user_summary failed: {exc}") from exc
                 return False
 
     # ------------------------------------------------------------------

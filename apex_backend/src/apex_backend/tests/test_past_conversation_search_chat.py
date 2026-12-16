@@ -171,25 +171,47 @@ class FakeManager:
         return asyncio.run(coro)
 
 
-@pytest.mark.parametrize("profile_access, temporary, enabled, login", [
-    (False, False, True, "alice"),     # identity not verified
-    (True, True, True, "alice"),       # temporary chat
-    (True, False, False, "alice"),     # switched off
-    (True, False, True, ""),           # no user
+@pytest.mark.parametrize("profile_access, temporary, enabled, login, consented", [
+    (False, False, True, "alice", True),     # identity not verified
+    (True, True, True, "alice", True),       # temporary chat
+    (True, False, False, "alice", True),     # switched off
+    (True, False, True, "", True),           # no user
+    (True, False, True, "alice", False),     # the user has not agreed (past_context.py)
 ])
-def test_not_offered(monkeypatch, profile_access, temporary, enabled, login):
+def test_not_offered(monkeypatch, profile_access, temporary, enabled, login, consented):
     monkeypatch.setattr(rc, "_get_memory_manager", lambda: FakeManager(enabled))
-    assert rc._bind_past_conversation_search(login, "c1", profile_access, temporary) is None
+    assert rc._bind_past_conversation_search(
+        login, "c1", profile_access, temporary, consented=consented) is None
     assert not turn_search.available()
 
 
-def test_offered_to_a_verified_user_and_tied_to_that_user(monkeypatch):
+def test_offered_to_a_verified_user_who_agreed_and_tied_to_that_user(monkeypatch):
     manager = FakeManager()
     monkeypatch.setattr(rc, "_get_memory_manager", lambda: manager)
-    token = rc._bind_past_conversation_search("alice", "c1", True, False)
+    token = rc._bind_past_conversation_search("alice", "c1", True, False, consented=True)
     try:
         assert turn_search.search("nse") == "results"
         assert manager.calls == [("alice", "nse", "c1")]
+        assert turn_search.agreed_words() is None
     finally:
         turn_search.unbind(token)
     assert not turn_search.available()
+
+
+def test_agreed_search_words_skip_the_decision_call(monkeypatch):
+    """The user agreed to a search offer: direct chat searches for its words."""
+    seen = []
+
+    def searcher(query):
+        seen.append(query)
+        return '1 earlier message(s) found:\n[1] User: I joined NSE in September 2026'
+
+    token = turn_search.bind(searcher, "join NSE")
+    try:
+        decision = Decision("ANSWER")
+        result, shown = run(monkeypatch, ScriptedStream("You joined NSE in September 2026."),
+                            "When did I join?", decision)
+    finally:
+        turn_search.unbind(token)
+    assert decision.calls == [] and seen == ["join NSE"]
+    assert shown == "You joined NSE in September 2026."

@@ -289,6 +289,19 @@ async def test_redis_down_still_searches_oracle():
     assert "Ravi Kumar" in text
 
 
+async def test_counting_past_hits_ignores_the_current_conversation():
+    """Decides whether to offer a search (past_context.py); returns no text."""
+    manager, _, oracle = make_manager()
+    await store_turn(manager, LOGIN, CURRENT, 2 * DAY, "My manager is Ravi Kumar", "Noted.")
+    assert await manager.count_past_raw_turn_hits(LOGIN, "manager", CURRENT) == 0
+
+    oracle.add(LOGIN, OLDER, 1 * DAY, "My manager was Asha", "Noted.")
+    oracle.add(LOGIN, CURRENT, 2 * DAY, "My manager is Ravi Kumar", "Noted.")
+    assert await manager.count_past_raw_turn_hits(LOGIN, "manager", CURRENT) == 1
+    assert await manager.count_past_raw_turn_hits(OTHER, "manager", CURRENT) == 0
+    assert await manager.count_past_raw_turn_hits(LOGIN, "what did we discuss", CURRENT) == 0
+
+
 async def test_a_question_without_search_words_asks_for_better_words():
     manager, _, oracle = make_manager()
     text = await manager.search_raw_turns(LOGIN, "what did we discuss earlier", CURRENT)
