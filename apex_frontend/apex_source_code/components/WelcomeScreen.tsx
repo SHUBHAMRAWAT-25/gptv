@@ -181,10 +181,10 @@ export function WelcomeScreen({ chatId, threadNavEpoch = 0, onChatChange, onScro
   const [isBubbleOpen, setIsBubbleOpen] = useState(false);
   const [displayName, setDisplayName] = useState("there");
   const [isMCPConnectorOpen, setIsMCPConnectorOpen] = useState(false);
-  // Image generation only opens the external link; the bubble is hidden when no link is set.
-  const [imageGenLink, setImageGenLink] = useState<string | null>(null);
-  // IMAGE_GEN_REDIRECT_URL (backend llm.env / .env): when set, the Image generation bubble opens that link instead of the pop-up
+  // Image generation is always shown and opens IMAGE_GEN_REDIRECT_URL (backend llm.env / .env) in a new tab.
   const imageGenUrlRef = useRef<string | null>(null);
+  // True once the backend has answered, so "no link set" is known rather than "not loaded yet".
+  const imageGenCheckedRef = useRef(false);
   const loadImageGenUrl = useCallback(async (): Promise<string | null> => {
     try {
       const token = await getJWTToken().catch(() => null);
@@ -192,10 +192,11 @@ export function WelcomeScreen({ chatId, threadNavEpoch = 0, onChatChange, onScro
         headers: token ? { Authorization: `Bearer ${token}` } : {},
         cache: "no-store",
       });
+      if (!res.ok) return imageGenUrlRef.current;
       const data = (await res.json()) as { redirect_url?: unknown };
       const url = typeof data.redirect_url === "string" ? data.redirect_url : "";
       imageGenUrlRef.current = /^https?:\/\//i.test(url) ? url : null;
-      setImageGenLink(imageGenUrlRef.current);
+      imageGenCheckedRef.current = true;
     } catch {
       /* not loaded: retried on click */
     }
@@ -208,10 +209,27 @@ export function WelcomeScreen({ chatId, threadNavEpoch = 0, onChatChange, onScro
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
   }, [loadImageGenUrl]);
+  const notifyNoImageGenLink = () => {
+    toast(
+      imageGenCheckedRef.current
+        ? {
+            title: "Image generation link is not set",
+            description: "Add IMAGE_GEN_REDIRECT_URL in the backend llm.env file.",
+          }
+        : {
+            title: "Image generation is not available",
+            description: "Could not reach the backend. Please try again.",
+          },
+    );
+  };
   const openImageGeneration = () => {
     const url = imageGenUrlRef.current;
     if (url) {
       window.open(url, "_blank", "noopener,noreferrer");
+      return;
+    }
+    if (imageGenCheckedRef.current) {
+      notifyNoImageGenLink();
       return;
     }
     // Link not known yet: open the tab inside the click (pop-up blockers allow it),
@@ -223,6 +241,7 @@ export function WelcomeScreen({ chatId, threadNavEpoch = 0, onChatChange, onScro
         tab.location.href = link;
       } else {
         tab?.close();
+        if (!link) notifyNoImageGenLink();
       }
     });
   };
@@ -1919,9 +1938,7 @@ export function WelcomeScreen({ chatId, threadNavEpoch = 0, onChatChange, onScro
     { mode: "client communication", label: "Client Communication", tooltip: "Draft customer-friendly responses" },
     { mode: "text-difference", label: "Text Difference", tooltip: "Compare original and changed text or code" },
     { mode: "mcp-connector", label: "MCP Connector", tooltip: "Connect to NSE India data sources" },
-    ...(imageGenLink
-      ? [{ mode: "image-generation", label: "Image generation", tooltip: "Open the image generation tool" }]
-      : []),
+    { mode: "image-generation", label: "Image generation", tooltip: "Open the image generation tool" },
   ];
   const PINNED_MODES = ["email assistant", "presentation", "pdf summary", "meeting notes"];
 
