@@ -2,6 +2,7 @@
 from apex_backend.libs.tools._logging import *  # noqa: F403
 from apex_backend.libs.tools.store import *  # noqa: F403
 from apex_backend.libs.tools.registry import *  # noqa: F403
+import apex_backend.libs.tools.memory as _memory  # noqa: F401
 import apex_backend.libs.tools.general as _general  # noqa: F401
 import apex_backend.libs.tools.pdf as _pdf  # noqa: F401
 import apex_backend.libs.tools.excel as _excel  # noqa: F401

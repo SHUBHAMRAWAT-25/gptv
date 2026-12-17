@@ -56,9 +56,15 @@ logger = get_logger("apex.routes_chat")
 _CONTENT_ANALYSIS_TOOL_CATEGORIES = {"pdf", "excel", "word", "csv", "html", "code"}
 
 from apex_backend.chat.memory_integration import (
+    _bind_past_conversation_search,
     _build_memory_context_sync,
+    _drop_offer_exchange,
     _ingest_turn_sync,
+    _past_context_offer_sync,
+    _past_context_question_result,
+    _past_context_reply_sync,
 )
+from apex_backend.episodic_memory import past_context
 from apex_backend.chat.helpdesk import _instruction_is_helpdesk_rag
 from apex_backend.chat.instruction import (
     SLIDE_INTENT_PATTERN,
@@ -80,11 +86,34 @@ from apex_backend.chat.instruction import (
 from apex_backend.chat.streaming import _emit_agent_result
 from apex_backend.chat.admission import _release_inflight_slot
 
+
+def _ask_about_past_context(question: str, user_text: str, instruction: ChatInstruction, tid: str, q) -> None:
+    """End the turn with a question about using earlier conversations.
+
+    Saved to the chat history like any answer; not ingested into memory.
+    """
+    result = _past_context_question_result(question)
+    _emit_agent_result(result, q)
+    session_manager.append_history(instruction.login_id, tid, "user", user_text or "")
+    session_manager.append_history(instruction.login_id, tid, "assistant", question)
+    try:
+        redis_store.save_chat_result(tid, instruction.message.message_id, result)
+    except Exception:
+        pass
+
+
+def _past_context_offer_allowed(instruction: ChatInstruction) -> bool:
+    """Plain chat messages only: not with files, the deck wizard or an image summary."""
+    if _explicit_files_in_request(instruction) or getattr(instruction, "ppt_options", None):
+        return False
+    return (instruction.hint or "").strip().lower() != "image summary"
+
 def _run_agent_thread(
     instruction: ChatInstruction,
     q,
     req_id: str = "-",
     inflight_login_id: str = "",
+    profile_access: bool = False,
 ):
     """Execute run_agent (blocking) in a background thread, pushing SSE events into `q`."""
     # Organisation policy: every event of this turn (streamed tokens, final answer, thinking,
@@ -156,6 +185,32 @@ def _run_agent_thread(
         def stream_cb(delta: str):
             q.put(("token", {"content": delta}))
 
+        # ── Earlier conversations need the user's consent (episodic_memory/past_context.py) ──
+        # This message may answer an open offer to use earlier conversations:
+        # yes / no -> answer the ORIGINAL question with / without them (same
+        # request settings as then); unsure -> ask once more; anything else ->
+        # the offer is dropped and this message is handled as usual.
+        _temporary_chat = bool(instruction.temporary_chat or redis_store.is_temporary_chat_mode())
+        _past = _past_context_reply_sync(
+            login_id=instruction.login_id,
+            conversation_id=tid,
+            message=instruction.message.text or "",
+            profile_access=profile_access,
+            temporary_chat=_temporary_chat,
+        )
+        if _past is not None and _past.ask:
+            _ask_about_past_context(_past.ask, _past.reply_text, instruction, tid, q)
+            return
+        if _past is not None and _past.query:
+            instruction.message.text = _past.query
+            for _attr, _value in _past.restore.items():
+                setattr(instruction, _attr, _value)
+            # The model gets the original question as this turn's message, not
+            # the consent exchange (the stored chat history keeps it).
+            history = _drop_offer_exchange(
+                history, (_past.offer_question, past_context.UNSURE_QUESTION)
+            )
+
         user_query = instruction.message.text
 
         # ── Organisation policy: no code generation ───────────────────────────
@@ -186,18 +241,18 @@ def _run_agent_thread(
         # ── Episodic Memory: Build memory context before LLM call ──────────────
         # Follows design.md data flow: retrieve → inject → respond → ingest
         # ADR-04: Graceful degradation - memory failures must not block chat
-        # build_memory_context() combines two independently-gated tiers:
-        #  - persona facts (name/preferences): always included when present
-        #  - episodic memories: only when relevant to this query's topic
-        # Returns None when neither applies, so the prompt goes out unmodified
-        # rather than ever carrying unrelated past context.
+        # build_memory_context() returns the user profile (persona facts,
+        # always included when present) and the summary of THIS conversation.
+        # Summaries of earlier conversations are never part of it: they are
+        # added below only when the user agreed (past_context.py).
         # Skip memory retrieval in temporary chat mode to prevent access to historical data
-        if not (instruction.temporary_chat or redis_store.is_temporary_chat_mode()):
+        if not _temporary_chat:
             _memory_retrieval_start = time.time()
             _memory_system_prompt = _build_memory_context_sync(
                 login_id=instruction.login_id,
                 query_text=user_query,
                 exclude_conversation_id=tid,
+                include_profile=profile_access,
             )
             _memory_retrieval_ms = int((time.time() - _memory_retrieval_start) * 1000)
         else:
@@ -245,6 +300,51 @@ def _run_agent_thread(
                 tid,
                 _memory_retrieval_ms,
             )
+
+        # ── Earlier conversations: ask before using them ───────────────────────
+        # Not a reply to an offer: if an earlier conversation would genuinely
+        # help with this message (keyword prefilter + model judge), end the
+        # turn with a question to the user instead of answering. Summaries the
+        # user already agreed to in this conversation come back without asking.
+        if _past is None and _past_context_offer_allowed(instruction):
+            _past = _past_context_offer_sync(
+                login_id=instruction.login_id,
+                conversation_id=tid,
+                query=user_query or "",
+                profile_access=profile_access,
+                temporary_chat=_temporary_chat,
+                memory_context=_memory_system_prompt or "",
+                settings={
+                    "hint": instruction.hint,
+                    "mode": instruction.mode,
+                    "detailed": instruction.detailed,
+                },
+                on_thinking=lambda text: q.put(("thinking", {"step": text})),
+            )
+            if _past is not None and _past.ask:
+                _ask_about_past_context(_past.ask, user_query or "", instruction, tid, q)
+                return
+
+        _past_block = past_context.format_past_summaries(_past.summaries) if _past is not None else ""
+        if _past_block:
+            logger.info(
+                "[APEX chat] injected %d agreed earlier-conversation summaries (%d chars) login=%s thread=%s",
+                len(_past.summaries), len(_past_block), instruction.login_id, tid,
+            )
+            _past_block = f"## EARLIER CONVERSATIONS (the user agreed to use them)\n{_past_block}"
+            intent_system = f"{intent_system}\n\n{_past_block}" if intent_system else _past_block
+
+        # Past-conversation search (search_past_conversations): offered to the
+        # model for this turn only, for a verified user, outside temporary chat,
+        # and only when the user agreed to use their earlier conversations.
+        _past_search_token = _bind_past_conversation_search(
+            login_id=instruction.login_id,
+            conversation_id=tid,
+            profile_access=profile_access,
+            temporary_chat=_temporary_chat,
+            consented=bool(_past is not None and _past.allow_search),
+            agreed_words=_past.search_words if _past is not None else None,
+        )
 
         # Log feature access for Helpdesk QA
         if _instruction_is_helpdesk_rag(instruction):
@@ -811,7 +911,13 @@ def _run_agent_thread(
             session_manager.append_history(instruction.login_id, tid, "user", WITHHELD_HISTORY_TEXT)
             session_manager.append_history(instruction.login_id, tid, "assistant", friendly_block_message(answer))
         else:
-            session_manager.append_history(instruction.login_id, tid, "user", history_query)
+            # A reply to an offer about earlier conversations: the chat history
+            # keeps what the user typed ("yes"); memory ingestion below keeps
+            # the original question it answered (history_query).
+            _history_user_text = (
+                _past.reply_text if _past is not None and _past.query else history_query
+            )
+            session_manager.append_history(instruction.login_id, tid, "user", _history_user_text)
             session_manager.append_history(instruction.login_id, tid, "assistant", history_answer)
 
         # Persist the full chat result (tool calls, confidence, etc.) to Redis
@@ -877,6 +983,7 @@ def _run_agent_thread(
                     has_unanalyzed_attachments=_has_unanalyzed_attachments,
                     confidence=_turn_confidence,
                     temporary_chat=instruction.temporary_chat or redis_store.is_temporary_chat_mode(),
+                    update_profile=profile_access,
                 )
             except Exception as exc:
                 logger.error(
@@ -915,6 +1022,9 @@ def _run_agent_thread(
         except Exception as rel_exc:
             logger.warning("[APEX chat] inflight slot release failed: %s", rel_exc)
         stop_sse_heartbeat.set()
+        if locals().get("_past_search_token") is not None:
+            from apex_backend.episodic_memory import turn_search
+            turn_search.unbind(locals()["_past_search_token"])
         reset_apex_turn(_turn_token)
         request_id_var.reset(token)
         logger.info("[APEX chat] thread done, sending SSE done")

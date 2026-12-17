@@ -61,8 +61,10 @@ from apex_backend.chat.admission import (
     MAX_INFLIGHT_PER_USER,
     _INFLIGHT_ACTIVE,
     _assert_stream_reader_allowed_request,
+    _bearer_payload_from_http_request,
     _bearer_payload_from_websocket,
     _jwt_allows_chat_stream_read,
+    _resolve_profile_identity,
     _try_acquire_inflight_slot,
 )
 from apex_backend.chat.agent_thread import _run_agent_thread
@@ -126,6 +128,30 @@ async def chat_endpoint(request: Request, background_tasks: BackgroundTasks, _pa
                 "request_id": req_id,
             },
         )
+
+    # ── Profile identity ──────────────────────────────────────────────────────
+    _auth_on = is_auth_enabled()
+    _login, profile_access, _identity_error = _resolve_profile_identity(
+        _auth_on,
+        _bearer_payload_from_http_request(request) if _auth_on else None,
+        instruction.login_id if isinstance(instruction.login_id, str) else "",
+    )
+    if _identity_error:
+        mismatch = _identity_error == "USER_IDENTITY_MISMATCH"
+        logger.warning("[APEX chat] rejected request: %s", _identity_error)
+        return JSONResponse(
+            status_code=403 if mismatch else 401,
+            content={
+                "success": False,
+                "error_code": _identity_error,
+                "message": (
+                    "Request user does not match the authenticated user."
+                    if mismatch else "Authentication required."
+                ),
+                "request_id": req_id,
+            },
+        )
+    instruction.login_id = _login
 
     # ── Basic field validation ────────────────────────────────────────────────
     if not instruction.login_id or not isinstance(instruction.login_id, str):
@@ -243,7 +269,7 @@ async def chat_endpoint(request: Request, background_tasks: BackgroundTasks, _pa
 
     thread = threading.Thread(
         target=_run_agent_thread,
-        args=(instruction, proxy, req_id, instruction.login_id),
+        args=(instruction, proxy, req_id, instruction.login_id, profile_access),
         daemon=True,
     )
     thread.start()

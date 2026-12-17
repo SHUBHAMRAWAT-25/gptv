@@ -28,6 +28,7 @@ import base64
 import threading
 import contextvars
 from contextlib import contextmanager
+from urllib.parse import urlparse
 from typing import List, Dict, Optional, Callable, cast, Any, Tuple
 
 from apex_backend.core.guardrail_blocks import blocked_answer, is_blocked, GuardrailBlockedError  # noqa: F401
@@ -101,6 +102,24 @@ def _resolve_provider_defaults() -> tuple:
     key = key_override or default_key
 
     return url, model, key
+
+
+def _no_thinking_options(api_url: str) -> Dict[str, Any]:
+    """Disable thinking using the endpoint's supported request fields.
+
+    Ollama /v1 uses reasoning_effort, unlike vLLM's template option.
+    Scope the Ollama field to its endpoint so a separate VLM is unaffected.
+    """
+    options: Dict[str, Any] = {"chat_template_kwargs": {"enable_thinking": False}}
+    provider = os.environ.get("LLM_PROVIDER", "").strip().lower()
+    is_ollama = provider == "ollama" and api_url == API_URL
+    try:
+        is_ollama = is_ollama or urlparse(api_url).port == 11434
+    except ValueError:
+        pass
+    if is_ollama:
+        options["reasoning_effort"] = "none"
+    return options
 
 
 def _collect_api_keys() -> List[str]:
@@ -751,9 +770,7 @@ def _stream_chat_impl(
                         "top_p": 0.95,
                         "max_tokens": out_tokens,
                         "stream": True,
-                        "chat_template_kwargs": {
-                             "enable_thinking": False 
-                        }
+                        **_no_thinking_options(API_URL),
                     }
                     resp = None
                     last_retry_after: Optional[float] = None
@@ -937,9 +954,7 @@ def _chat_impl(
                         "top_p": 0.95,
                         "max_tokens": out_tokens,
                         "stream": False,
-                        "chat_template_kwargs": {
-                             "enable_thinking": False 
-                        }
+                        **_no_thinking_options(API_URL),
                     }
                     resp = None
                     last_retry_after: Optional[float] = None
@@ -1191,9 +1206,7 @@ def _summarize_images_impl(
                         "top_p": 0.95,
                         "max_tokens": out_tokens,
                         "stream": False,
-                        "chat_template_kwargs": {
-                             "enable_thinking": False 
-                        }
+                        **_no_thinking_options(IMAGE_API_URL),
                     }
                     print(
                         f"[APEX llm] summarize_images model={model_name} round={attempt}/{MAX_KEY_ROTATION_ROUNDS} images={added}",

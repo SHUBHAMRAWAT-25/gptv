@@ -5,6 +5,7 @@ in the EM_MESSAGE_EMBEDDINGS table.
 """
 import os
 
+import asyncio
 import hashlib
 import json
 import logging
@@ -181,6 +182,22 @@ def _read_db_text(value: Any) -> str:
     return str(value)
 
 
+def _read_summary_json(value: Any) -> Optional[Dict[str, Any]]:
+    """Decode Oracle native JSON, CLOB or JSON text without hiding read errors.
+
+    Only SQL NULL represents an absent profile. Malformed JSON and valid
+    JSON of a different shape must not be used as an empty profile.
+    """
+    if value is None:
+        return None
+    if hasattr(value, "read"):
+        value = value.read()
+    data = value if isinstance(value, dict) else json.loads(value)
+    if not isinstance(data, dict):
+        raise OracleDALError("SUMMARY_JSON must contain a JSON object")
+    return data
+
+
 class OracleDAL:
     """Data Access Layer for Oracle episodic memory storage.
 
@@ -328,6 +345,38 @@ class OracleDAL:
             )
             self._connected = False
     
+    @property
+    def configured(self) -> bool:
+        """Oracle credentials are set (a pool can be created, now or later)."""
+        return bool(self.dsn and self.user and self.password)
+
+    async def reconnect(self) -> bool:
+        """Create the pool if start() could not (Oracle was down at startup).
+
+        Called periodically by MemoryManager. Runs in a worker thread: pool
+        creation waits for the network and must not block the event loop.
+        Returns whether Oracle is connected now.
+        """
+        if self._connected or not self.configured:
+            return self._connected
+        try:
+            pool = await asyncio.to_thread(
+                oracledb.create_pool,
+                user=self.user,
+                password=self.password,
+                dsn=self.dsn,
+                min=self.min_connections,
+                max=self.pool_size,
+                increment=1,
+            )
+        except Exception as exc:
+            logger.warning("OracleDAL reconnect failed: %s", exc)
+            return False
+        self._pool = pool
+        self._connected = True
+        logger.info("OracleDAL reconnected: pool_size=%s", self.pool_size)
+        return True
+
     async def stop(self) -> None:
         """Close the connection pool."""
         if self._pool:
@@ -918,11 +967,13 @@ class OracleDAL:
                         INSERT INTO {self.TABLE_NAME}
                             (MESSAGE_ID, CONVERSATION_ID, LOGIN_ID,
                              ROLE, EMBEDDING_TEXT, CONTENT, CONTENT_HASH,
-                             MODEL_NAME, TIMESTAMP_MS, CREATED_AT)
+                             MODEL_NAME, EMBEDDING_DIM, SEQUENCE_NO,
+                             TIMESTAMP_MS, MEMORY_TYPE, CREATED_AT)
                         VALUES
                             (:message_id, :conversation_id, :login_id,
                              :role, :embedding_text, :content, :content_hash,
-                             :model_name, :timestamp_ms, SYSTIMESTAMP)
+                             :model_name, :embedding_dim, :sequence_no,
+                             :timestamp_ms, :memory_type, SYSTIMESTAMP)
                         """,
                         {
                             "message_id": memory.message_id,
@@ -933,7 +984,12 @@ class OracleDAL:
                             "content": memory.content,
                             "content_hash": memory.content_hash,
                             "model_name": memory.model_name,
+                            # Stored so per-turn summaries are not read back
+                            # as conversation turns (MEMORY_TYPE was NULL).
+                            "embedding_dim": memory.embedding_dim,
+                            "sequence_no": memory.sequence_no,
                             "timestamp_ms": memory.timestamp_ms,
+                            "memory_type": memory.memory_type or "turn",
                         },
                     )
                     stored += 1
@@ -1466,15 +1522,20 @@ class OracleDAL:
         ]
 
     async def touch_conversation(
-        self, conversation_id: str, login_id: str, timestamp_ms: int
+        self, conversation_id: str, login_id: str, timestamp_ms: int, strict: bool = False
     ) -> None:
         """Record conversation activity for the idle-consolidation sweep.
 
         Cheap MERGE, called once per turn from the synchronous ingest path.
         Does not raise - a missed activity update just means this turn's
-        conversation is picked up on the next one instead.
+        conversation is picked up on the next one instead. strict=True
+        raises OracleDALError instead (the write is then retried, see
+        oracle_retry_queue.py). The activity time never moves back, so a
+        retried older turn cannot hide newer ones.
         """
         if not self._connected:
+            if strict:
+                raise OracleDALError("Oracle connection not available")
             return
         try:
             async with self._get_connection() as conn:
@@ -1485,8 +1546,11 @@ class OracleDAL:
                     USING (SELECT 1 FROM DUAL)
                     ON (dst.CONVERSATION_ID = :conversation_id)
                     WHEN MATCHED THEN
-                        UPDATE SET dst.LAST_MESSAGE_TIMESTAMP_MS = :timestamp_ms,
-                                   dst.UPDATED_AT = SYSTIMESTAMP
+                        UPDATE SET dst.LAST_MESSAGE_TIMESTAMP_MS =
+                                       GREATEST(NVL(dst.LAST_MESSAGE_TIMESTAMP_MS, 0), :timestamp_ms),
+                                   dst.UPDATED_AT = SYSTIMESTAMP,
+                                   -- a new turn needs a new conversation summary
+                                   dst.CONSOLIDATED_AT = NULL
                     WHEN NOT MATCHED THEN
                         INSERT (CONVERSATION_ID, LOGIN_ID, LAST_MESSAGE_TIMESTAMP_MS,
                                 CREATED_AT, UPDATED_AT)
@@ -1505,6 +1569,8 @@ class OracleDAL:
                 conversation_id,
                 exc,
             )
+            if strict:
+                raise OracleDALError(f"touch_conversation failed: {exc}") from exc
 
     async def get_idle_unconsolidated_conversations(
         self, idle_cutoff_ms: int, limit: int = 20
@@ -1560,9 +1626,13 @@ class OracleDAL:
                     SET CONSOLIDATED_AT = SYSTIMESTAMP,
                         UPDATED_AT = SYSTIMESTAMP
                     WHERE CONVERSATION_ID = :conversation_id
+                      -- not if a newer turn arrived while consolidating;
+                      -- it stays eligible for the next sweep
+                      AND LAST_MESSAGE_TIMESTAMP_MS <= :consolidated_through_ts
                     """,
                     {
                         "conversation_id": conversation_id,
+                        "consolidated_through_ts": consolidated_through_ts,
                     },
                 )
         except Exception as exc:
@@ -1592,7 +1662,12 @@ class OracleDAL:
                     DELETE FROM {self.TABLE_NAME}
                     WHERE CONVERSATION_ID = :conversation_id
                     AND LOGIN_ID = :login_id
-                    AND MEMORY_TYPE = 'episodic_summary'
+                    AND (
+                        MEMORY_TYPE = 'episodic_summary'
+                        -- rows from batch inserts that left MEMORY_TYPE NULL;
+                        -- only episodic summaries are stored with ROLE system
+                        OR (MEMORY_TYPE IS NULL AND ROLE = 'system')
+                    )
                     """,
                     {"conversation_id": conversation_id, "login_id": login_id},
                 )
@@ -1654,20 +1729,32 @@ class OracleDAL:
         conversation_id: str,
         login_id: str,
         limit: int = 50,
+        after_timestamp_ms: Optional[int] = None,
     ) -> List[MemoryEntry]:
         """Retrieve memories for a conversation.
-        
+
         Args:
             conversation_id: Conversation identifier
             login_id: User login identifier
             limit: Maximum number of memories to return
-            
+            after_timestamp_ms: Only rows with TIMESTAMP_MS after this
+
         Returns:
             List of memory entries
         """
         if not self._connected:
             return []
-        
+
+        params: Dict[str, Any] = {
+            "conversation_id": conversation_id,
+            "login_id": login_id,
+            "limit": limit,
+        }
+        after_clause = ""
+        if after_timestamp_ms:
+            after_clause = "AND TIMESTAMP_MS > :after_timestamp_ms"
+            params["after_timestamp_ms"] = int(after_timestamp_ms)
+
         async with self._get_connection() as conn:
             cursor = conn.cursor()
             try:
@@ -1680,14 +1767,19 @@ class OracleDAL:
                     FROM {self.TABLE_NAME}
                     WHERE CONVERSATION_ID = :conversation_id
                     AND LOGIN_ID = :login_id
-                    ORDER BY TIMESTAMP_MS ASC
+                    {after_clause}
+                    -- The user and assistant rows of one turn share
+                    -- TIMESTAMP_MS: put the question before the answer.
+                    -- Older rows have no SEQUENCE_NO, hence the ROLE order.
+                    ORDER BY TIMESTAMP_MS ASC,
+                             CASE ROLE WHEN 'user' THEN 0
+                                       WHEN 'assistant' THEN 1
+                                       ELSE 2 END ASC,
+                             SEQUENCE_NO ASC NULLS LAST,
+                             CREATED_AT ASC
                     FETCH FIRST :limit ROWS ONLY
                     """,
-                    {
-                        "conversation_id": conversation_id,
-                        "login_id": login_id,
-                        "limit": limit,
-                    },
+                    params,
                 )
 
                 memories = []
@@ -1717,7 +1809,69 @@ class OracleDAL:
                     "Failed to retrieve memories: %s", exc
                 )
                 return []
-    
+
+    async def search_turns_by_keywords(
+        self,
+        login_id: str,
+        keywords: List[str],
+        limit: int = 100,
+    ) -> Optional[List[Dict[str, Any]]]:
+        """The user's raw turns whose text contains any keyword, newest first.
+
+        For the past-conversation search: each result is one whole turn,
+        {"conversation_id", "ts", "user", "assistant"}, for at most `limit`
+        turns that contain a keyword in the question or the answer (plain
+        substring match; the caller ranks them by whole words). Only rows of
+        login_id. None when the query fails.
+        """
+        if not self._connected or not keywords:
+            return [] if self._connected else None
+        params: Dict[str, Any] = {"login_id": login_id, "limit": int(limit)}
+        conditions = []
+        for number, keyword in enumerate(keywords):
+            params[f"k{number}"] = keyword.lower()
+            conditions.append(f"DBMS_LOB.INSTR(LOWER(CONTENT), :k{number}) > 0")
+        async with self._get_connection() as conn:
+            cursor = conn.cursor()
+            try:
+                cursor.execute(
+                    f"""
+                    SELECT CONVERSATION_ID, TIMESTAMP_MS, ROLE, CONTENT
+                    FROM {self.TABLE_NAME}
+                    WHERE LOGIN_ID = :login_id
+                    AND ROLE IN ('user', 'assistant')
+                    AND (CONVERSATION_ID, TIMESTAMP_MS) IN (
+                        SELECT CONVERSATION_ID, TIMESTAMP_MS FROM (
+                            SELECT DISTINCT CONVERSATION_ID, TIMESTAMP_MS
+                            FROM {self.TABLE_NAME}
+                            WHERE LOGIN_ID = :login_id
+                            AND ROLE IN ('user', 'assistant')
+                            AND ({" OR ".join(conditions)})
+                            ORDER BY TIMESTAMP_MS DESC
+                            FETCH FIRST :limit ROWS ONLY
+                        )
+                    )
+                    ORDER BY TIMESTAMP_MS DESC
+                    """,
+                    params,
+                )
+                turns: Dict[tuple, Dict[str, Any]] = {}
+                for conversation_id, ts, role, content in cursor.fetchall():
+                    if hasattr(content, "read"):
+                        content = content.read()
+                    turn = turns.setdefault(
+                        (conversation_id, ts),
+                        {"conversation_id": conversation_id, "ts": int(ts or 0),
+                         "user": "", "assistant": ""},
+                    )
+                    text = str(content or "").strip()
+                    if text and not turn[role]:
+                        turn[role] = text
+                return list(turns.values())
+            except Exception as exc:
+                logger.error("Keyword search of raw turns failed: %s", exc)
+                return None
+
     async def get_memories_by_login(
         self,
         login_id: str,
@@ -1814,7 +1968,19 @@ class OracleDAL:
             cursor = conn.cursor()
            
             try:
-                cursor.execute(f"""SELECT SUMMARY_JSON, SUMMARY_TEXT FROM {self.SUMMARY_TABLE} WHERE LOGIN_ID = '{login_id}' AND VERSION_NUMBER = (SELECT MAX(VERSION_NUMBER) FROM {self.SUMMARY_TABLE} WHERE LOGIN_ID = '{login_id}')"""
+                # LOGIN_ID is bound, never formatted into the SQL text.
+                cursor.execute(
+                    f"""
+                    SELECT SUMMARY_JSON, SUMMARY_TEXT
+                    FROM {self.SUMMARY_TABLE}
+                    WHERE LOGIN_ID = :login_id
+                    AND VERSION_NUMBER = (
+                        SELECT MAX(VERSION_NUMBER)
+                        FROM {self.SUMMARY_TABLE}
+                        WHERE LOGIN_ID = :login_id
+                    )
+                    """,
+                    {"login_id": login_id},
                 )
                 row = cursor.fetchone()
                 if not row:
@@ -1900,14 +2066,7 @@ class OracleDAL:
                 if not row:
                     return None
 
-                summary_json = _read_db_text(row[0])
-                if not summary_json.strip():
-                    return None
-
-                data = json.loads(summary_json)
-                if not isinstance(data, dict):
-                    return None
-                return data
+                return _read_summary_json(row[0])
             except json.JSONDecodeError:
                 logger.warning(
                     "Failed to parse SUMMARY_JSON for login=%s", login_id
@@ -1926,6 +2085,7 @@ class OracleDAL:
         login_id: str,
         summary_json: Dict[str, Any],
         summary_text: str,
+        strict: bool = False,
     ) -> bool:
         """Insert once, then update the existing EM_USER_SUMMARY row.
 
@@ -1933,6 +2093,10 @@ class OracleDAL:
         row.  Existing duplicate rows from the previous append-only behavior
         are not removed here; the latest row is updated until a data migration
         consolidates those historical duplicates.
+
+        A failure returns False; strict=True raises OracleDALError instead,
+        wrapping the driver error, so the caller can tell an unreachable
+        Oracle (retried, see oracle_retry_queue.py) from a rejected write.
         """
         local = self._local_sqlite()
         if local is not None:
@@ -1947,6 +2111,8 @@ class OracleDAL:
                 "upsert_user_summary skipped: Oracle not connected (login=%s)",
                 login_id,
             )
+            if strict:
+                raise OracleDALError("Oracle connection not available")
             return False
 
         json_str = json.dumps(summary_json, ensure_ascii=False)
@@ -1969,13 +2135,7 @@ class OracleDAL:
                 )
                 existing = cursor.fetchone()
                 if existing:
-                    existing_json = existing[1]
-                    if hasattr(existing_json, "read"):
-                        existing_json = existing_json.read()
-                    try:
-                        existing_summary = json.loads(str(existing_json or ""))
-                    except (TypeError, ValueError, json.JSONDecodeError):
-                        existing_summary = None
+                    existing_summary = _read_summary_json(existing[1])
 
                     existing_text = str(existing[2] or "")
                     if existing_summary == summary_json and existing_text == summary_text:
@@ -2036,7 +2196,398 @@ class OracleDAL:
                     exc,
                     exc_info=True,
                 )
+                if strict:
+                    raise OracleDALError(f"upsert_user_summary failed: {exc}") from exc
                 return False
+
+    # ------------------------------------------------------------------
+    # Fenced EM_USER_SUMMARY access for the hybrid profile store
+    # (summary_store.py). The fence is a token derived from the current
+    # row; a write succeeds only if the row still has the token the writer
+    # read before taking its Redis snapshot, so a writer whose lock expired
+    # can never replace a newer profile. No schema change is needed.
+    # These run in a worker thread so they do not block the event loop.
+    # ------------------------------------------------------------------
+
+    SUMMARY_WRITE_WRITTEN = "written"
+    SUMMARY_WRITE_UNCHANGED = "unchanged"
+    SUMMARY_WRITE_CONFLICT = "conflict"
+
+    @staticmethod
+    def _summary_fence(row: Any) -> str:
+        """Token for (VERSION_NUMBER, SUMMARY_JSON, SUMMARY_TEXT, UPDATED_AT)."""
+        updated_at = row[3]
+        stamp = updated_at.isoformat() if hasattr(updated_at, "isoformat") else str(updated_at)
+        canonical_json = json.dumps(
+            _read_summary_json(row[1]),
+            sort_keys=True, ensure_ascii=False, separators=(",", ":"), allow_nan=False,
+        )
+        digest = hashlib.sha256()
+        for part in (str(row[0]), canonical_json, _read_db_text(row[2]), stamp):
+            digest.update(part.encode("utf-8"))
+            digest.update(b"\x00")
+        return digest.hexdigest()
+
+    def _summary_row_sql(self, for_update: bool) -> str:
+        return f"""
+            SELECT VERSION_NUMBER, SUMMARY_JSON, SUMMARY_TEXT, UPDATED_AT
+            FROM {self.SUMMARY_TABLE}
+            WHERE LOGIN_ID = :login_id
+            AND VERSION_NUMBER = (
+                SELECT MAX(VERSION_NUMBER)
+                FROM {self.SUMMARY_TABLE}
+                WHERE LOGIN_ID = :login_id
+            )
+            {"FOR UPDATE" if for_update else ""}
+            """
+
+    def _run_summary_tx(self, work: Any) -> Any:
+        """Run work(cursor) in one transaction on a pooled connection."""
+        if not self._pool or not self._connected:
+            raise OracleDALError("Oracle connection not available")
+        conn = self._pool.acquire()
+        try:
+            result = work(conn.cursor())
+            conn.commit()
+            return result
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            self._pool.release(conn)
+
+    async def get_user_summary_state(
+        self, login_id: str
+    ) -> "tuple[Optional[Dict[str, Any]], Optional[str]]":
+        """Return (summary, fence) for the latest row.
+
+        (None, None): no row. (None, fence): a row with SQL NULL JSON.
+        Raises when Oracle is unavailable, the query fails or SUMMARY_JSON
+        is not a valid JSON object, so a failure is never a missing profile.
+        """
+        def work(cursor: Any) -> "tuple[Optional[Dict[str, Any]], Optional[str]]":
+            cursor.execute(self._summary_row_sql(for_update=False), {"login_id": login_id})
+            row = cursor.fetchone()
+            if not row:
+                return None, None
+            fence = self._summary_fence(row)
+            return _read_summary_json(row[1]), fence
+
+        return await asyncio.to_thread(self._run_summary_tx, work)
+
+    async def get_user_summary_fence(self, login_id: str) -> Optional[str]:
+        """Fence token of the latest row, or None when there is no row.
+
+        Raises on read failure or invalid SUMMARY_JSON.
+        """
+        def work(cursor: Any) -> Optional[str]:
+            cursor.execute(self._summary_row_sql(for_update=False), {"login_id": login_id})
+            row = cursor.fetchone()
+            return self._summary_fence(row) if row else None
+
+        return await asyncio.to_thread(self._run_summary_tx, work)
+
+    async def write_user_summary_fenced(
+        self,
+        login_id: str,
+        summary_json: Dict[str, Any],
+        summary_text: str,
+        expected_fence: Optional[str],
+    ) -> str:
+        """Write the profile only if the row still matches expected_fence.
+
+        expected_fence None means "no row yet": the row is inserted only if
+        none exists. Returns SUMMARY_WRITE_WRITTEN, SUMMARY_WRITE_UNCHANGED
+        (same content already stored) or SUMMARY_WRITE_CONFLICT (someone
+        wrote first; nothing changed). Raises on failure, after rollback.
+        The existing row is updated in place like upsert_user_summary.
+        """
+        json_str = json.dumps(summary_json, ensure_ascii=False)
+
+        def work(cursor: Any) -> str:
+            cursor.execute(self._summary_row_sql(for_update=True), {"login_id": login_id})
+            row = cursor.fetchone()
+            if row is None:
+                if expected_fence is not None:
+                    return self.SUMMARY_WRITE_CONFLICT
+                cursor.execute(
+                    f"""
+                    INSERT INTO {self.SUMMARY_TABLE}
+                        (SUMMARY_JSON, SUMMARY_TEXT, VERSION_NUMBER,
+                         SCHEMA_NUMBER, CREATED_AT, UPDATED_AT, LOGIN_ID)
+                    SELECT :summary_json, :summary_text, 1,
+                           1, SYSTIMESTAMP, SYSTIMESTAMP, :login_id
+                    FROM DUAL
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM {self.SUMMARY_TABLE} WHERE LOGIN_ID = :login_id
+                    )
+                    """,
+                    {
+                        "summary_json": json_str,
+                        "summary_text": summary_text,
+                        "login_id": login_id,
+                    },
+                )
+                if not cursor.rowcount:
+                    return self.SUMMARY_WRITE_CONFLICT
+                return self.SUMMARY_WRITE_WRITTEN
+
+            if self._summary_fence(row) != expected_fence:
+                return self.SUMMARY_WRITE_CONFLICT
+            stored = _read_summary_json(row[1])
+            if stored == summary_json and _read_db_text(row[2]) == summary_text:
+                return self.SUMMARY_WRITE_UNCHANGED
+            cursor.execute(
+                f"""
+                UPDATE {self.SUMMARY_TABLE}
+                SET SUMMARY_JSON = :summary_json,
+                    SUMMARY_TEXT = :summary_text,
+                    SCHEMA_NUMBER = 1,
+                    UPDATED_AT = SYSTIMESTAMP
+                WHERE LOGIN_ID = :login_id
+                  AND VERSION_NUMBER = :version_number
+                """,
+                {
+                    "summary_json": json_str,
+                    "summary_text": summary_text,
+                    "login_id": login_id,
+                    "version_number": int(row[0]),
+                },
+            )
+            return self.SUMMARY_WRITE_WRITTEN
+
+        try:
+            outcome = await asyncio.to_thread(self._run_summary_tx, work)
+        except Exception as exc:
+            logger.error(
+                "write_user_summary_fenced failed for login=%s: %s", login_id, exc
+            )
+            raise
+        logger.info("write_user_summary_fenced: %s for login=%s", outcome, login_id)
+        return outcome
+
+    # ------------------------------------------------------------------
+    # EM_EPISODIC_SUMMARIES access for the hybrid conversation-summary
+    # store (conversation_summary_store.py). The fence is the row's
+    # (VERSION_NUMBER, UPDATED_AT), which every write changes. Reads raise
+    # on failure, so a failure is never taken for "no summaries".
+    # ------------------------------------------------------------------
+
+    CONVERSATION_SUMMARY_SUPERSEDED = "superseded"
+
+    @staticmethod
+    def _conversation_summary_fence(version: Any, updated_at: Any) -> str:
+        stamp = updated_at.isoformat() if hasattr(updated_at, "isoformat") else str(updated_at)
+        return f"{version}|{stamp}"
+
+    @staticmethod
+    def _conversation_summary_meta(value: Any) -> Dict[str, Any]:
+        if isinstance(value, dict):  # native JSON column
+            return value
+        text = _read_db_text(value).strip()
+        if not text:
+            return {}
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return {}
+        return data if isinstance(data, dict) else {}
+
+    def _conversation_summary_select(self, where: str, tail: str = "") -> str:
+        return f"""
+            SELECT e.CONVERSATION_ID, e.SUMMARY_TEXT, e.SUMMARY_JSON,
+                   e.VERSION_NUMBER, e.UPDATED_AT, s.LAST_MESSAGE_TIMESTAMP_MS
+            FROM {self.EPISODIC_SUMMARIES_TABLE} e
+            LEFT JOIN {self.CONVERSATION_STATE_TABLE} s
+              ON s.CONVERSATION_ID = e.CONVERSATION_ID
+             AND s.LOGIN_ID = e.LOGIN_ID
+            WHERE e.LOGIN_ID = :login_id
+              AND e.SUMMARY_TEXT IS NOT NULL
+              {where}
+            {tail}
+            """
+
+    def _conversation_summary_row(self, row: Any) -> Dict[str, Any]:
+        meta = self._conversation_summary_meta(row[2])
+
+        def as_int(value: Any, default: int = 0) -> int:
+            try:
+                return int(value)
+            except (TypeError, ValueError):
+                return default
+
+        updated_ms = 0
+        if hasattr(row[4], "timestamp"):
+            try:
+                updated_ms = int(row[4].timestamp() * 1000)
+            except (OverflowError, OSError, TypeError, ValueError):
+                pass
+        through = as_int(meta.get("consolidated_through_ts_ms"))
+        activity = as_int(row[5], 0) or through or updated_ms
+        return {
+            "conversation_id": str(row[0] or "").strip(),
+            "summary": _read_db_text(row[1]).strip(),
+            "topic": (str(meta.get("topic") or "").strip() or None),
+            "source_turn_count": as_int(meta.get("source_turn_count")),
+            "consolidated_through_ts_ms": through,
+            "summary_timestamp_ms": as_int(meta.get("summary_timestamp_ms"), updated_ms),
+            "model_name": meta.get("model_name"),
+            "activity_ms": activity,
+            "fence": self._conversation_summary_fence(row[3], row[4]),
+        }
+
+    async def list_recent_conversation_summary_states(
+        self, login_id: str, limit: int
+    ) -> List[Dict[str, Any]]:
+        """The user's latest summaries, most recent conversation activity first."""
+        sql = self._conversation_summary_select(
+            "",
+            """ORDER BY s.LAST_MESSAGE_TIMESTAMP_MS DESC NULLS LAST, e.UPDATED_AT DESC
+            FETCH FIRST :limit ROWS ONLY""",
+        )
+
+        def work(cursor: Any) -> List[Dict[str, Any]]:
+            cursor.execute(sql, {"login_id": login_id, "limit": max(1, int(limit))})
+            rows = [self._conversation_summary_row(row) for row in cursor.fetchall()]
+            return [r for r in rows if r["conversation_id"] and r["summary"]]
+
+        return await asyncio.to_thread(self._run_summary_tx, work)
+
+    async def get_conversation_summary_state(
+        self, login_id: str, conversation_id: str
+    ) -> Optional[Dict[str, Any]]:
+        """One summary of this user's conversation, or None."""
+        sql = self._conversation_summary_select("AND e.CONVERSATION_ID = :conversation_id")
+
+        def work(cursor: Any) -> Optional[Dict[str, Any]]:
+            cursor.execute(sql, {"login_id": login_id, "conversation_id": conversation_id})
+            row = cursor.fetchone()
+            return self._conversation_summary_row(row) if row else None
+
+        return await asyncio.to_thread(self._run_summary_tx, work)
+
+    async def get_conversation_summary_fence(
+        self, login_id: str, conversation_id: str
+    ) -> Optional[str]:
+        """Fence of the stored row, or None when there is no row."""
+        def work(cursor: Any) -> Optional[str]:
+            cursor.execute(
+                f"""
+                SELECT VERSION_NUMBER, UPDATED_AT
+                FROM {self.EPISODIC_SUMMARIES_TABLE}
+                WHERE LOGIN_ID = :login_id AND CONVERSATION_ID = :conversation_id
+                """,
+                {"login_id": login_id, "conversation_id": conversation_id},
+            )
+            row = cursor.fetchone()
+            return self._conversation_summary_fence(row[0], row[1]) if row else None
+
+        return await asyncio.to_thread(self._run_summary_tx, work)
+
+    async def write_conversation_summary_fenced(
+        self,
+        login_id: str,
+        conversation_id: str,
+        record: Dict[str, Any],
+        expected_fence: Optional[str],
+    ) -> str:
+        """Write one summary only if the row still matches expected_fence.
+
+        expected_fence None means "no row yet". Returns SUMMARY_WRITE_WRITTEN,
+        SUMMARY_WRITE_UNCHANGED, SUMMARY_WRITE_CONFLICT (row changed; nothing
+        written) or CONVERSATION_SUMMARY_SUPERSEDED (the row was consolidated
+        through a later turn; nothing written). Raises on failure, after
+        rollback. Same columns and SUMMARY_JSON shape as
+        upsert_conversation_summary.
+        """
+        summary_text = (record.get("summary") or "").strip()
+        if not summary_text:
+            raise OracleDALError("Conversation summary content is empty")
+        through = int(record.get("consolidated_through_ts_ms") or 0)
+        meta = {
+            "topic": (record.get("topic") or "").strip() or None,
+            "source_turn_count": int(record.get("source_turn_count") or 0),
+            "consolidated_through_ts_ms": through,
+            "summary_timestamp_ms": int(record.get("summary_timestamp_ms") or 0),
+            "model_name": record.get("model_name"),
+        }
+        params = {
+            "login_id": login_id,
+            "conversation_id": conversation_id,
+            "summary_text": summary_text,
+            "summary_json": json.dumps(meta, ensure_ascii=False),
+            "last_processed_seq": meta["source_turn_count"],
+        }
+
+        def write(cursor: Any, sql: str) -> None:
+            cursor.setinputsizes(
+                summary_text=oracledb.DB_TYPE_CLOB, summary_json=oracledb.DB_TYPE_CLOB
+            )
+            cursor.execute(sql, params)
+
+        def work(cursor: Any) -> str:
+            cursor.execute(
+                f"""
+                SELECT VERSION_NUMBER, UPDATED_AT, SUMMARY_JSON, SUMMARY_TEXT
+                FROM {self.EPISODIC_SUMMARIES_TABLE}
+                WHERE LOGIN_ID = :login_id AND CONVERSATION_ID = :conversation_id
+                FOR UPDATE
+                """,
+                {"login_id": login_id, "conversation_id": conversation_id},
+            )
+            row = cursor.fetchone()
+            if row is None:
+                if expected_fence is not None:
+                    return self.SUMMARY_WRITE_CONFLICT
+                try:
+                    write(cursor, f"""
+                        INSERT INTO {self.EPISODIC_SUMMARIES_TABLE}
+                            (LOGIN_ID, CONVERSATION_ID, SUMMARY_TEXT,
+                             SUMMARY_JSON, VERSION_NUMBER, LAST_PROCESSED_SEQ,
+                             CREATED_AT, UPDATED_AT)
+                        VALUES
+                            (:login_id, :conversation_id, :summary_text,
+                             :summary_json, 1, :last_processed_seq,
+                             SYSTIMESTAMP, SYSTIMESTAMP)""")
+                except oracledb.IntegrityError:
+                    return self.SUMMARY_WRITE_CONFLICT  # inserted concurrently
+                return self.SUMMARY_WRITE_WRITTEN
+
+            if self._conversation_summary_fence(row[0], row[1]) != expected_fence:
+                return self.SUMMARY_WRITE_CONFLICT
+            stored_meta = self._conversation_summary_meta(row[2])
+            try:
+                stored_through = int(stored_meta.get("consolidated_through_ts_ms") or 0)
+            except (TypeError, ValueError):
+                stored_through = 0
+            if stored_through > through:
+                return self.CONVERSATION_SUMMARY_SUPERSEDED
+            if stored_meta == meta and _read_db_text(row[3]).strip() == summary_text:
+                return self.SUMMARY_WRITE_UNCHANGED
+            write(cursor, f"""
+                UPDATE {self.EPISODIC_SUMMARIES_TABLE}
+                SET SUMMARY_TEXT = :summary_text,
+                    SUMMARY_JSON = :summary_json,
+                    LAST_PROCESSED_SEQ = :last_processed_seq,
+                    VERSION_NUMBER = NVL(VERSION_NUMBER, 0) + 1,
+                    UPDATED_AT = SYSTIMESTAMP
+                WHERE LOGIN_ID = :login_id
+                  AND CONVERSATION_ID = :conversation_id""")
+            return self.SUMMARY_WRITE_WRITTEN
+
+        try:
+            outcome = await asyncio.to_thread(self._run_summary_tx, work)
+        except Exception as exc:
+            logger.error(
+                "write_conversation_summary_fenced failed for login=%s conversation=%s: %s",
+                login_id, conversation_id, exc,
+            )
+            raise
+        logger.info(
+            "write_conversation_summary_fenced: %s for login=%s conversation=%s",
+            outcome, login_id, conversation_id,
+        )
+        return outcome
 
     async def get_content_by_hash(
         self, content_hash: str, login_id: str
