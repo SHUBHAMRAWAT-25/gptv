@@ -1,0 +1,13 @@
+# Example unit: one Knowledge Base sync run. Adjust paths, then:
+#   cp kb-sync.service kb-sync.timer ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now kb-sync.timer
+[Unit]
+Description=APEX Knowledge Base: ingest new NSE circulars
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/apex/apex_backend/src
+# Optional: Environment=APEX_ENV_FILE=/opt/apex/apex_backend/llm.env
+ExecStart=/opt/apex/venv/bin/python -m apex_backend.features.knowledge_base.ingest.sync
+TimeoutStartSec=3h

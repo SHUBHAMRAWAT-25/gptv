@@ -1,0 +1,38 @@
+# ── Knowledge Base (NSE circulars) — add to apex_backend/llm.env ─────────────
+# Off by default. With it off: no routes, no UI item, no chat routing, the sync refuses to run.
+KNOWLEDGE_BASE_ENABLED=false
+
+# Shared services: the Knowledge Base reuses keys that already exist in llm.env.
+#   QDRANT_URL / QDRANT_API_KEY                               (same Qdrant as episodic memory)
+#   EMBEDDINGS_SERVICE_URL / EMBEDDINGS_MODEL / EMBEDDINGS_API_KEY   (bge-m3)
+#   LLM_*                                                     (answers)
+# New generic reranker keys (bge-m3 reranker; leave URL empty to skip reranking):
+RERANK_SERVICE_URL=http://devapexllm.nse.co.in:8080/reranking/rerank
+RERANK_MODEL=bge-m3-reranker
+RERANK_API_KEY=
+
+# Proxy for www.nseindia.com and nsearchives.nseindia.com only (set both, or leave empty).
+# Same keys as the NSE MCP scraper. LLM, embeddings, reranker and Qdrant never use it.
+NSE_PROXY_HOST=
+NSE_PROXY_PORT=
+
+# Optional (defaults shown)
+# KNOWLEDGE_BASE_COLLECTION=knowledge_base
+# KNOWLEDGE_BASE_REGISTRY_COLLECTION=knowledge_base_registry
+# KNOWLEDGE_BASE_INITIAL_DAYS=7          # first sync window
+# KNOWLEDGE_BASE_OVERLAP_DAYS=3          # daily runs re-check this many days for late postings
+# KNOWLEDGE_BASE_MAX_ATTEMPTS=5          # retries for a failed circular
+# KNOWLEDGE_BASE_OCR_ENABLED=false       # needs tesseract + pytesseract
+# KNOWLEDGE_BASE_DATA_DIR=~/.cache/apex/knowledge_base   # lock file only
+# KNOWLEDGE_BASE_NSE_BASE_URL=https://www.nseindia.com
+# KNOWLEDGE_BASE_NSE_ALLOWED_DOMAINS=nseindia.com,nseindia.in
+# KNOWLEDGE_BASE_MAX_DOWNLOAD_MB=50
+# KNOWLEDGE_BASE_CHUNK_CHARS=1200
+# KNOWLEDGE_BASE_CHUNK_OVERLAP=150
+# KNOWLEDGE_BASE_SEARCH_CANDIDATES=40    # per search branch (dense / keyword)
+# KNOWLEDGE_BASE_RERANK_CANDIDATES=30
+# KNOWLEDGE_BASE_TOP_K=6
+# KNOWLEDGE_BASE_NEIGHBOR_WINDOW=1
+# KNOWLEDGE_BASE_MAX_CONTEXT_CHARS=24000 # above this, full circulars are read in stages
+# KNOWLEDGE_BASE_MAX_ANSWER_TOKENS=1500
+# KNOWLEDGE_BASE_REQUEST_TIMEOUT_S=60

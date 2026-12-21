@@ -36,6 +36,11 @@ from apex_backend.features.pdf_summarizer import (
     build_followup_context,
     wants_pdf_summary,
 )
+try:  # Knowledge Base (KNOWLEDGE_BASE_ENABLED, default off); light import, no side effects
+    from apex_backend.features.knowledge_base.intent import wants_knowledge_base
+except ImportError:  # pragma: no cover
+    def wants_knowledge_base(_hint):  # type: ignore[misc]
+        return False
 from apex_backend.libs.llm import summarize_images, set_apex_turn, reset_apex_turn
 from apex_backend.core.guardrail_blocks import (
     GuardrailBlockedError,
@@ -449,6 +454,9 @@ def _run_agent_thread(
         )
         use_mom = _wants_mom_generation(instruction, store)
 
+        # Knowledge Base: only while its feature-list item is selected and the flag is on.
+        use_knowledge_base = wants_knowledge_base(instruction.hint)
+
         # PDF Summarizer service: "PDF Summary" bubble, or an explicit "summarize this PDF" typed
         # in chat — only when a PDF is attached to this message. PPT / MoM requests win.
         use_pdf_summary = not use_ppt and not use_mom and wants_pdf_summary(
@@ -556,7 +564,19 @@ def _run_agent_thread(
                 pass
             return
 
-        if use_pdf_summary:
+        if use_knowledge_base:
+            from apex_backend.features.knowledge_base.service import run_chat_turn
+
+            logger.info("[APEX chat] routing use_knowledge_base=True")
+            result = run_chat_turn(
+                instruction.message.text or "",
+                history=history,
+                on_token=stream_cb,
+                on_phase=lambda msg: q.put(("thinking", {"step": msg})),
+            )
+            _emit_agent_result(result, q)
+
+        elif use_pdf_summary:
             # One file per message in the UI: summarize the PDF attached to this message.
             pdf_name = pdf_summary_files[0]
             _pdf_idx = store.pdf_indexes.get(pdf_name)

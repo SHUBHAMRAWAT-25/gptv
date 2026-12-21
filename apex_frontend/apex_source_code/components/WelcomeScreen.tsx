@@ -46,7 +46,8 @@ import {
 
 import { Button } from "@/components/ui/button";
 
-import { Mail, Image, FileText, X, Code, ClipboardList, ChevronLeft, ChevronRight, Presentation, LayoutGrid, BookOpen, Pencil, AlertTriangle, ClipboardCheck, RefreshCw, GraduationCap, Headphones, Check, Moon, Eye, EyeOff, Lock } from "lucide-react";
+import { Mail, Image, FileText, X, Code, ClipboardList, ChevronLeft, ChevronRight, Presentation, LayoutGrid, BookOpen, Pencil, AlertTriangle, ClipboardCheck, RefreshCw, GraduationCap, Headphones, Check, Moon, Eye, EyeOff, Lock, Library } from "lucide-react";
+import { useKnowledgeBaseStatus, KNOWLEDGE_BASE_MODE } from "@/components/KnowledgeBase/useKnowledgeBaseStatus";
 
 import { useTemporaryChat } from "@/context/TemporaryChatContext";
 
@@ -181,6 +182,8 @@ export function WelcomeScreen({ chatId, threadNavEpoch = 0, onChatChange, onScro
   const [isBubbleOpen, setIsBubbleOpen] = useState(false);
   const [displayName, setDisplayName] = useState("there");
   const [isMCPConnectorOpen, setIsMCPConnectorOpen] = useState(false);
+  // Knowledge Base item: shown only while the backend flag KNOWLEDGE_BASE_ENABLED is on.
+  const knowledgeBaseEnabled = useKnowledgeBaseStatus();
   // Image generation is always shown and opens IMAGE_GEN_REDIRECT_URL (backend llm.env / .env) in a new tab.
   const imageGenUrlRef = useRef<string | null>(null);
   // True once the backend has answered, so "no link set" is known rather than "not loaded yet".
@@ -1855,7 +1858,8 @@ export function WelcomeScreen({ chatId, threadNavEpoch = 0, onChatChange, onScro
     "client communication": "#0284C7",
     "text-difference": "#10B981",
     "mcp-connector": "#7C3AED",
-    "image-generation": "#DB2777"
+    "image-generation": "#DB2777",
+    [KNOWLEDGE_BASE_MODE]: "#0F766E"
   };
 
   const getModeLabel = (mode: string): string => {
@@ -1874,7 +1878,8 @@ export function WelcomeScreen({ chatId, threadNavEpoch = 0, onChatChange, onScro
       "client communication": "Client Communication",
       "text-difference": "Text Difference",
       "mcp-connector": "MCP Connector",
-      "image-generation": "Image generation"
+      "image-generation": "Image generation",
+      [KNOWLEDGE_BASE_MODE]: "Knowledge Base"
     };
     return labels[mode] ?? mode;
   };
@@ -1897,6 +1902,7 @@ export function WelcomeScreen({ chatId, threadNavEpoch = 0, onChatChange, onScro
       case "text-difference": return <FileText className={cls} />;
       case "mcp-connector": return <FileText className={cls} />;
       case "image-generation": return <Image className={cls} />;
+      case KNOWLEDGE_BASE_MODE: return <Library className={cls} />;
       default: return <Check className={cls} />; // Return a default icon instead of null
     }
   };
@@ -1919,6 +1925,7 @@ export function WelcomeScreen({ chatId, threadNavEpoch = 0, onChatChange, onScro
       case "text-difference": return <FileText className={cls} />;
       case "mcp-connector": return <FileText className={cls} />;
       case "image-generation": return <Image className={cls} />;
+      case KNOWLEDGE_BASE_MODE: return <Library className={cls} />;
       default: return <Check className={cls} />; // Return a default icon instead of null
     }
   };
@@ -1939,6 +1946,9 @@ export function WelcomeScreen({ chatId, threadNavEpoch = 0, onChatChange, onScro
     { mode: "text-difference", label: "Text Difference", tooltip: "Compare original and changed text or code" },
     { mode: "mcp-connector", label: "MCP Connector", tooltip: "Connect to NSE India data sources" },
     { mode: "image-generation", label: "Image generation", tooltip: "Open the image generation tool" },
+    ...(knowledgeBaseEnabled
+      ? [{ mode: KNOWLEDGE_BASE_MODE, label: "Knowledge Base", tooltip: "Ask questions answered from NSE circulars" }]
+      : []),
   ];
   const PINNED_MODES = ["email assistant", "presentation", "pdf summary", "meeting notes"];
 
@@ -1957,7 +1967,8 @@ export function WelcomeScreen({ chatId, threadNavEpoch = 0, onChatChange, onScro
     "client communication": "Draft a customer-friendly response to this support escalation.",
     "text-difference": "Paste original text in the first area and modified text in the second area to compare differences",
     "mcp-connector": "Query NSE India data sources for CXOs, Board of Directors, and other corporate information",
-    "image-generation": "A photorealistic product photo of a smartwatch on a marble desk, soft studio lighting"
+    "image-generation": "A photorealistic product photo of a smartwatch on a marble desk, soft studio lighting",
+    [KNOWLEDGE_BASE_MODE]: "What circulars did NSE issue this week on Currency Derivatives?"
   };
 
   const SUGGESTED_PROMPTS = [

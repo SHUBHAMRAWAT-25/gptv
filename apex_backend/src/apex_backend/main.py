@@ -331,6 +331,19 @@ if _PPT_CREATOR_AVAILABLE and ppt_router:
             exc,
         )
 
+# Knowledge Base router (feature-flagged: KNOWLEDGE_BASE_ENABLED, default off)
+try:
+    from apex_backend.features.knowledge_base.config import get_knowledge_base_settings
+
+    if get_knowledge_base_settings().enabled:
+        from apex_backend.features.knowledge_base.router import router as knowledge_base_router
+
+        app.include_router(knowledge_base_router)
+        app.include_router(knowledge_base_router, prefix="/apex-backend")
+        logger.info("Knowledge Base feature enabled and routes registered")
+except Exception as exc:
+    logger.warning("Knowledge Base routes not registered: %s", exc)
+
 # Episodic Memory API routes (/memory/*) are registered inside _lifespan()
 # above, once _memory_manager actually exists - see the comment there.
 

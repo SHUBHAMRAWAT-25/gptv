@@ -82,7 +82,7 @@ click>=8.1.0
 symspellpy>=6.7.8,<7
 
 # Episodic Memory - Vector Database
-qdrant-client>=1.7.0
+qdrant-client>=1.16.0
 
 # Episodic Memory - Oracle Database
 oracledb>=2.0.0
