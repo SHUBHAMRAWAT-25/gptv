@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { getFeatureAccess, isFeatureAllowedById } from "@/lib/idam-feature-access";
+import { getFeatureAccess, isFeatureAllowedById } from "@/lib/auth/idam-feature-access";
 
 type FeatureRouteGuardProps = {
   featureId: string;

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getProxyUserForRequest } from '@/lib/app-security-config';
-import { wrapApiCall } from '@/lib/api-wrapper';
+import { getProxyUserForRequest } from '@/lib/config/app-security-config';
+import { wrapApiCall } from '@/lib/api/api-wrapper';
 
 // Force dynamic rendering since we use headers
 export const dynamic = 'force-dynamic';

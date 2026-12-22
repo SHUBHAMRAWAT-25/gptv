@@ -1,4 +1,4 @@
-import { createSp } from "@/lib/saml";
+import { createSp } from "@/lib/auth/saml";
 import { NextRequest } from "next/server";
 
 export const dynamic = "force-dynamic";

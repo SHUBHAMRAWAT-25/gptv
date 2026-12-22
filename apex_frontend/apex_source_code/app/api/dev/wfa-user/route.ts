@@ -3,8 +3,8 @@ import {
   WFA_DEV_COOKIE_NAME,
   sanitizeWfaDevUsername,
   isWfaDevImpersonationEnabled,
-} from "@/lib/wfa-dev-user";
-import { shouldUseSecureCookies } from "@/lib/cookie-security";
+} from "@/lib/auth/wfa-dev-user";
+import { shouldUseSecureCookies } from "@/lib/auth/cookie-security";
 
 export const dynamic = "force-dynamic";
 

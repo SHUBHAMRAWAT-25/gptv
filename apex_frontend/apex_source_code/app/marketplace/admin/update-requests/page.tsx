@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { MarketplaceLayout } from "@/components/MarketplaceLayout";
-import { AdminUpdateReviewPanel } from "@/components/AdminUpdateReviewPanel";
-import { AdminSkillUpdateReviewPanel } from "@/components/AdminSkillUpdateReviewPanel";
-import { getLoginId, getSessionId } from "@/lib/api-client-helpers";
+import { MarketplaceLayout } from "@/features/marketplace/MarketplaceLayout";
+import { AdminUpdateReviewPanel } from "@/features/marketplace/AdminUpdateReviewPanel";
+import { AdminSkillUpdateReviewPanel } from "@/features/marketplace/AdminSkillUpdateReviewPanel";
+import { getLoginId, getSessionId } from "@/lib/api/api-client-helpers";
 import { NSELoader } from "@/components/NSELoader";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { AlertCircle } from "lucide-react";

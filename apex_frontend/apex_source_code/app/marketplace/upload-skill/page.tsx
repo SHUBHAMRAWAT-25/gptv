@@ -2,14 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { MarketplaceLayout } from "@/components/MarketplaceLayout";
-import { UploadResponseModal, type UploadModalStatus } from "@/components/UploadResponseModal";
+import { MarketplaceLayout } from "@/features/marketplace/MarketplaceLayout";
+import { UploadResponseModal, type UploadModalStatus } from "@/features/chat/UploadResponseModal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Upload, X, Loader2 } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
-import { getLoginId, getSessionId } from "@/lib/api-client-helpers";
-import { getJWTToken } from "@/lib/api-client";
+import { getLoginId, getSessionId } from "@/lib/api/api-client-helpers";
+import { getJWTToken } from "@/lib/api/api-client";
 
 export default function UploadSkillPage() {
   const router = useRouter();

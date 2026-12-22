@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireJWT, getJWTFromRequest } from '@/lib/jwt-middleware';
-import { resolveApexBackendBaseUrl } from '@/lib/backend-url';
+import { requireJWT, getJWTFromRequest } from '@/lib/auth/jwt-middleware';
+import { resolveApexBackendBaseUrl } from '@/lib/api/backend-url';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 90;

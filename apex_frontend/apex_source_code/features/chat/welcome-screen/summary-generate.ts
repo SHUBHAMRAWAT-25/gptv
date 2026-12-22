@@ -1,0 +1,205 @@
+/**
+ * WelcomeScreen: generate a summary of an attached document.
+ * Moved out of WelcomeScreen.tsx unchanged: the function is the same code; WelcomeScreen
+ * builds it on every render, at the same place, with the same values it used before.
+ */
+import { Message } from "@/features/chat/ChatArea";
+import { getSessionId, getLoginIdSync as getLoginId } from "@/lib/api/api-client-helpers";
+import { getJWTToken } from "@/lib/api/api-client";
+import { normalizeHeavyModesForMessage } from "@/lib/chat/chat-routing";
+import { consumeChatStream } from "@/lib/chat/chat-stream-handler";
+import { appendChatErrorNotice } from "@/features/chat/welcome-screen/chat-error-notice";
+
+export type HandleSummaryGenerateDeps = {
+  messages: import("@/features/chat/ChatArea").Message[];
+  setMessages: React.Dispatch<React.SetStateAction<import("@/features/chat/ChatArea").Message[]>>;
+  setIsLoading: React.Dispatch<React.SetStateAction<boolean>>;
+  threadNavEpochRef: React.MutableRefObject<number>;
+  selectedMode: string;
+  detailedAnswer: boolean;
+  currentChatId: string;
+  isSendingMessageRef: React.MutableRefObject<boolean>;
+  setCurrentChatId: React.Dispatch<React.SetStateAction<string>>;
+};
+
+export function makeHandleSummaryGenerate(deps: HandleSummaryGenerateDeps) {
+  const { messages, setMessages, setIsLoading, threadNavEpochRef, selectedMode, detailedAnswer, currentChatId, isSendingMessageRef, setCurrentChatId } = deps;
+  return async (hint: string) => {
+
+    // Find the last user message to resend with hint
+
+    const lastUserMessage = [...messages].reverse().find(m => m.role === "user");
+
+    if (lastUserMessage) {
+
+      // Remove the last assistant message (which contained the command)
+
+      setMessages((prev) => prev.slice(0, -1));
+
+      // Extract content without file info
+
+      const content = lastUserMessage.content.replace(/\n\[Attached: .+?\]$/, '').trim();
+
+      // Extract file names if any for context
+
+      const attachedMatch = lastUserMessage.content.match(/\n\[Attached: (.+?)\]$/);
+
+      const fileNames = attachedMatch ? attachedMatch[1].split(", ") : [];
+
+      const storedIds = lastUserMessage.attachmentFileIds;
+      const context =
+        storedIds && storedIds.length > 0
+          ? storedIds
+          : fileNames.length > 0
+            ? fileNames
+            : undefined;
+
+      const filesForChatHint =
+        storedIds && storedIds.length > 0
+          ? storedIds.map((id, i) => ({
+              filename: lastUserMessage.attachmentFileNames?.[i] ?? id,
+              content_type: "document",
+            }))
+          : undefined;
+
+      setIsLoading(true);
+
+      // Create assistant message for streaming
+
+      const assistantMessageId = (Date.now() + 1).toString();
+
+      const assistantMessage: Message = {
+        id: assistantMessageId,
+        role: "assistant",
+        content: "",
+      };
+
+      setMessages((prev) => [...prev, assistantMessage]);
+
+      // Stream LLM response with hint
+
+      const streamLLMResponse = async () => {
+        const epochAtStreamStart = threadNavEpochRef.current;
+
+        try {
+
+          const sessionIdToUse = getSessionId();
+
+          // Get JWT token for authentication
+
+          const jwtToken = await getJWTToken();
+
+          const headers: HeadersInit = {
+            'Content-Type': 'application/json',
+          };
+
+          if (jwtToken) {
+            headers['Authorization'] = `Bearer ${jwtToken}`;
+          }
+
+          //Changing /api/chat/ to /api/chat
+
+          const hintMode =
+            selectedMode === "presentation"
+              ? "ppt"
+              : selectedMode === "deep research"
+                ? "research"
+                : "chat";
+
+          const hintRouting = normalizeHeavyModesForMessage(
+            hint || "",
+            hintMode,
+            detailedAnswer,
+            { hasAttachments: (storedIds?.length ?? 0) > 0 || fileNames.length > 0 }
+          );
+          const lastUserMsg = [...messages].reverse().find((m) => m.role === "user");
+          const regenPptOptions = lastUserMsg?.pptOptions;
+
+          const response = await fetch('/api/chat', {
+            
+            method: 'POST',
+            headers,
+            body: JSON.stringify({
+              messageText: "", // Empty string when hint is provided
+              conversationId: currentChatId || sessionIdToUse,
+              context: context,
+              hint: hint, // Send the hint parameter
+              loginId: getLoginId(),
+              sessionId: sessionIdToUse,
+              files: filesForChatHint,
+              tool_id: 'chatbot',
+              mode: hintRouting.mode,
+              detailed: hintRouting.detailed,
+              ppt_options: regenPptOptions
+                ? {
+                    template: regenPptOptions.template,
+                    source_mode: regenPptOptions.sourceMode,
+                    force_new: true,
+                    layout_bias: regenPptOptions.layoutBias ?? "auto",
+                    bg_style: regenPptOptions.bgStyle ?? "auto",
+                  }
+                : undefined,
+            }),
+          });
+
+          if (!response.ok) {
+
+            const errorData = await response.json();
+
+            throw new Error(errorData.message || 'Chat request failed');
+
+          }
+
+          if (!response.body) {
+
+            throw new Error("No response body");
+
+          }
+
+          const stream = response.body;
+
+          if (!stream) {
+
+            throw new Error("No response stream");
+
+          }
+
+          // Parse and handle streaming response (token, answer, followup, done, …)
+          if (await consumeChatStream(stream, assistantMessageId, setMessages, setIsLoading, isSendingMessageRef, setCurrentChatId)) return;
+
+          setIsLoading(false);
+
+        } catch (error) {
+
+          console.error('Streaming error:', error);
+
+          if (epochAtStreamStart !== threadNavEpochRef.current) {
+            setIsLoading(false);
+            return;
+          }
+
+          setMessages((prev) =>
+
+            prev.map((msg) =>
+
+              msg.id === assistantMessageId
+
+                ? { ...msg, content: appendChatErrorNotice(msg.content, error) }
+                : msg
+
+            )
+
+          );
+
+          setIsLoading(false);
+
+        }
+
+      };
+
+      streamLLMResponse();
+
+    }
+
+  };
+}

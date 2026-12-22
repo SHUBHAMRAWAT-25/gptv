@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { API_PATHS, DEFAULT_LOGIN_ID, NULL_SESSION_UUID } from '@/lib/constants/constants';
-import { resolveApexBackendBaseUrl } from '@/lib/backend-url';
-import { requireJWT, getJWTFromRequest } from '@/lib/jwt-middleware';
-import { createUserFriendlyErrorResponse, sanitizeErrorForUser, logErrorForDebugging } from '@/lib/error-handler';
+import { API_PATHS, DEFAULT_LOGIN_ID, NULL_SESSION_UUID } from '@/lib/config/constants';
+import { resolveApexBackendBaseUrl } from '@/lib/api/backend-url';
+import { requireJWT, getJWTFromRequest } from '@/lib/auth/jwt-middleware';
+import { createUserFriendlyErrorResponse, sanitizeErrorForUser, logErrorForDebugging } from '@/lib/api/error-handler';
 
 const API_BASE_URL = resolveApexBackendBaseUrl();
 

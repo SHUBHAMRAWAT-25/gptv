@@ -1,4 +1,4 @@
-import { PptTemplate } from '@/components/PresentationWizard/types';
+import { PptTemplate } from '@/features/presentation/types';
 
 export const FALLBACK_TEMPLATES: PptTemplate[] = [
   {

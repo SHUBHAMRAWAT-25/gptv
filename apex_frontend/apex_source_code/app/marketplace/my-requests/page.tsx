@@ -1,8 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { MyUpdateRequestsPage } from "@/components/MyUpdateRequestsPage";
-import { getLoginId, getSessionId } from "@/lib/api-client-helpers";
+import { MyUpdateRequestsPage } from "@/features/marketplace/MyUpdateRequestsPage";
+import { getLoginId, getSessionId } from "@/lib/api/api-client-helpers";
 import { NSELoader } from "@/components/NSELoader";
 
 export default function MyRequestsPage() {

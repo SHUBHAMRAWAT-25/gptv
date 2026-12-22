@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getBackendProxyJwt } from "@/lib/server/backend-jwt";
 import { assertFeatureAllowed } from "@/lib/server/require-feature";
-import { resolveApexBackendBaseUrl } from "@/lib/backend-url";
+import { resolveApexBackendBaseUrl } from "@/lib/api/backend-url";
+import { backendAuthHeaders, forwardJson } from "@/lib/api/proxy";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -30,31 +30,14 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    const jwtToken = await getBackendProxyJwt(req);
-    const headers: HeadersInit = {};
-    if (jwtToken) {
-      headers["Authorization"] = `Bearer ${jwtToken}`;
-    }
+    const headers = await backendAuthHeaders(req);
 
-    const backendRes = await fetch(
+    return await forwardJson(
       `${BACKEND_URL}/marketplace/admin/update-requests?login_id=${encodeURIComponent(loginId)}${sessionId ? `&session_id=${encodeURIComponent(sessionId)}` : ''}&status=${encodeURIComponent(status)}`,
       {
         method: "GET",
         headers,
-      }
-    );
-
-    if (!backendRes.ok) {
-      const errorData = await backendRes.json().catch(() => ({}));
-      console.error("[SKILLS_ADMIN_UPDATE_REQUESTS_GET] Backend error:", errorData);
-      return NextResponse.json(
-        { message: "We are currently experiencing heavy traffic. Please wait a moment and try again." },
-        { status: backendRes.status }
-      );
-    }
-
-    const data = await backendRes.json();
-    return NextResponse.json(data);
+      }, "SKILLS_ADMIN_UPDATE_REQUESTS_GET");
   } catch (error) {
     console.error("[SKILLS_ADMIN_UPDATE_REQUESTS_GET]", error);
     return NextResponse.json(

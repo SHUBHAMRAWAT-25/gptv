@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { resolveApexBackendBaseUrl } from '@/lib/backend-url';
-import { requireJWT, getJWTFromRequest } from '@/lib/jwt-middleware';
+import { resolveApexBackendBaseUrl } from '@/lib/api/backend-url';
+import { requireJWT, getJWTFromRequest } from '@/lib/auth/jwt-middleware';
 import { FALLBACK_TEMPLATES, sortTemplates } from '@/lib/ppt-templates';
-import { PptTemplate } from '@/components/PresentationWizard/types';
+import { PptTemplate } from '@/features/presentation/types';
 
 const API_BASE_URL = resolveApexBackendBaseUrl();
 

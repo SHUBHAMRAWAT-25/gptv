@@ -13,7 +13,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { ensureLdapDevBypassSession } from "@/lib/client-ldap-bypass";
+import { ensureLdapDevBypassSession } from "@/lib/auth/client-ldap-bypass";
 
 type LdapLoginResponse = {
   user?: { username?: string; displayName?: string };

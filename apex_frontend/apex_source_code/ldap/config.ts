@@ -6,7 +6,7 @@ export {
   isWfaLoginEnabled,
   ldapLoginDisabledMessage,
   ldapLoginBypassStatus,
-} from "@/lib/auth-methods";
+} from "@/lib/auth/auth-methods";
 
 function readFlag(name: string): boolean {
   return (process.env[name] || "").trim().toLowerCase() === "true";

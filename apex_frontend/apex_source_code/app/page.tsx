@@ -4,12 +4,12 @@ import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { Sidebar } from "@/components/Sidebar";
 import { Header } from "@/components/Header";
-import { WelcomeScreen } from "@/components/WelcomeScreen";
+import { WelcomeScreen } from "@/features/chat/WelcomeScreen";
 import { TourGuide } from "@/components/TourGuide";
 import { cn } from "@/lib/utils";
-import { getChatById } from "@/lib/chat-storage";
+import { getChatById } from "@/lib/chat/chat-storage";
 import { Loader2 } from "lucide-react";
-import { ensureLdapDevBypassSession } from "@/lib/client-ldap-bypass";
+import { ensureLdapDevBypassSession } from "@/lib/auth/client-ldap-bypass";
 import { useSidebarLayout } from "@/hooks/useSidebarLayout";
 
 export default function Home() {

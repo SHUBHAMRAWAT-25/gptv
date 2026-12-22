@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getBackendProxyJwt } from "@/lib/server/backend-jwt";
 import { assertFeatureAllowed } from "@/lib/server/require-feature";
-import { resolveApexBackendBaseUrl } from "@/lib/backend-url";
+import { resolveApexBackendBaseUrl } from "@/lib/api/backend-url";
+import { backendAuthHeaders, forwardJsonOrError } from "@/lib/api/proxy";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -38,13 +38,9 @@ export async function POST(
       );
     }
 
-    const jwtToken = await getBackendProxyJwt(req);
-    const headers: HeadersInit = { "Content-Type": "application/json" };
-    if (jwtToken) {
-      headers["Authorization"] = `Bearer ${jwtToken}`;
-    }
+    const headers = await backendAuthHeaders(req, "application/json");
 
-    const backendRes = await fetch(
+    return await forwardJsonOrError(
       `${BACKEND_URL}/marketplace/admin/requests/${requestId}/reject`,
       {
         method: "POST",
@@ -54,19 +50,7 @@ export async function POST(
           session_id: sessionId,
           review_notes: body?.review_notes || "",
         }),
-      }
-    );
-
-    if (!backendRes.ok) {
-      const errorData = await backendRes.json().catch(() => ({}));
-      return NextResponse.json(
-        errorData || { message: "Failed to reject request" },
-        { status: backendRes.status }
-      );
-    }
-
-    const data = await backendRes.json();
-    return NextResponse.json(data);
+      }, { message: "Failed to reject request" });
   } catch (error) {
     console.error("[MARKETPLACE_ADMIN_REJECT_POST]", error);
     return NextResponse.json(

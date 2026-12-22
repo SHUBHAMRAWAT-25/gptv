@@ -4,7 +4,7 @@
  */
 
 import { NextRequest, NextResponse } from 'next/server';
-import { createUserFriendlyErrorResponse, sanitizeErrorForUser } from '@/lib/error-handler';
+import { createUserFriendlyErrorResponse, sanitizeErrorForUser } from '@/lib/api/error-handler';
 
 // GET handler for easy testing
 export async function GET(request: NextRequest) {

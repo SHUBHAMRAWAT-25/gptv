@@ -1,5 +1,5 @@
 import type { NextRequest } from "next/server";
-import { getProxyUserForRequest } from "@/lib/app-security-config";
+import { getProxyUserForRequest } from "@/lib/config/app-security-config";
 
 /** Ensure each row exposes AUM_FEATURE_OPTIONS (Oracle key casing varies). */
 export function normalizeIdamPayload(data: unknown): unknown {

@@ -5,10 +5,10 @@ try:
 except ImportError:
     pytest = None
 
-from apex_ppt.template_chooser import choose_template
-from apex_ppt.prompts import PPT_ASK_MARKER
-from apex_ppt.pipeline import run_pipeline, _store_has_sources
-from apex_ppt.state import SessionState
+from app.features.ppt.apex_ppt.template_chooser import choose_template
+from app.features.ppt.apex_ppt.prompts import PPT_ASK_MARKER
+from app.features.ppt.apex_ppt.pipeline import run_pipeline, _store_has_sources
+from app.features.ppt.apex_ppt.state import SessionState
 
 
 def _make_empty_store():
@@ -72,7 +72,7 @@ def test_reply_turn_no_data():
             "unverified": [],
         }
 
-    with patch("apex_ppt.pipeline._generate_fast", side_effect=fake_generate_fast):
+    with patch("app.features.ppt.apex_ppt.pipeline._generate_fast", side_effect=fake_generate_fast):
         result = run_pipeline("no data, use general knowledge", store=store, conversation_history=history)
 
     assert called_kwargs.get("query") == "I need a ppt on MOM"
@@ -100,7 +100,7 @@ def test_with_source_files_generates_documents():
         }
 
     # Fresh message with files attached directly generates
-    with patch("apex_ppt.pipeline._generate_fast", side_effect=fake_generate_fast):
+    with patch("app.features.ppt.apex_ppt.pipeline._generate_fast", side_effect=fake_generate_fast):
         res1 = run_pipeline("I need a ppt on MOM", store=store)
 
     assert called_kwargs.get("source") == "documents"
@@ -114,7 +114,7 @@ def test_with_source_files_generates_documents():
     store._apex_ppt_session.pending_ppt_query = "I need a ppt on MOM"
     called_kwargs.clear()
 
-    with patch("apex_ppt.pipeline._generate_fast", side_effect=fake_generate_fast):
+    with patch("app.features.ppt.apex_ppt.pipeline._generate_fast", side_effect=fake_generate_fast):
         res2 = run_pipeline("Here is the document", store=store, conversation_history=history)
 
     assert called_kwargs.get("query") == "I need a ppt on MOM"

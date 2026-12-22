@@ -6,8 +6,8 @@ declare const document: any;
 import { useMemo, useState, useEffect, useRef } from "react";
 import { Sidebar } from "@/components/Sidebar";
 import { Header } from "@/components/Header";
-import { ProgressStepper } from "@/components/RegulatoryDocument/ProgressStepper";
-import { Step1Upload } from "@/components/RegulatoryDocument/Step1Upload";
+import { ProgressStepper } from "@/features/regulatory/document/ProgressStepper";
+import { Step1Upload } from "@/features/regulatory/document/Step1Upload";
 import { Button } from "@/components/ui/button";
 import {
   Select,

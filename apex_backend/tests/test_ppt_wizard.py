@@ -19,18 +19,18 @@ from pydantic import ValidationError
 from starlette.testclient import TestClient
 
 try:
-    from apex_backend.models import PptOptions
-    from apex_backend.main import app
-    from apex_backend.addons.auth.jwt_auth import base64_url_encode, get_jwt_secret
+    from app.models import PptOptions
+    from app.main import app
+    from app.core.auth.jwt_auth import base64_url_encode, get_jwt_secret
 except ImportError:
     from models import PptOptions
     from main import app
     from addons.auth.jwt_auth import base64_url_encode, get_jwt_secret
 
-from apex_ppt.themes import all_theme_names, DEFAULT_THEME, get_theme
-from apex_ppt.context import AssembledContext, Chunk, InsightPool
-from apex_ppt.qa import grounding_check, QAReport, run_qa
-from apex_ppt.pipeline import run_pipeline
+from app.features.ppt.apex_ppt.themes import all_theme_names, DEFAULT_THEME, get_theme
+from app.features.ppt.apex_ppt.context import AssembledContext, Chunk, InsightPool
+from app.features.ppt.apex_ppt.qa import grounding_check, QAReport, run_qa
+from app.features.ppt.apex_ppt.pipeline import run_pipeline
 
 
 def make_test_jwt() -> str:
@@ -79,13 +79,13 @@ class TestPptPipelineGrounding(unittest.TestCase):
         mock_store = MagicMock()
         opts = PptOptions(template="auto", source_mode="none", force_new=True)
 
-        with patch("apex_ppt.context.ingest_all") as mock_ingest:
-            with patch("apex_ppt.profile.profile_request") as mock_profile:
-                with patch("apex_ppt.planner.plan_deck") as mock_plan:
-                    with patch("apex_ppt.content.generate_all_slides") as mock_content:
-                        with patch("apex_ppt.qa.run_qa") as mock_qa:
-                            with patch("apex_ppt.pipeline._suggest_followups", return_value=[]):
-                                with patch("apex_ppt.renderer.render_deck", return_value=b"dummy_pptx"):
+        with patch("app.features.ppt.apex_ppt.context.ingest_all") as mock_ingest:
+            with patch("app.features.ppt.apex_ppt.profile.profile_request") as mock_profile:
+                with patch("app.features.ppt.apex_ppt.planner.plan_deck") as mock_plan:
+                    with patch("app.features.ppt.apex_ppt.content.generate_all_slides") as mock_content:
+                        with patch("app.features.ppt.apex_ppt.qa.run_qa") as mock_qa:
+                            with patch("app.features.ppt.apex_ppt.pipeline._suggest_followups", return_value=[]):
+                                with patch("app.features.ppt.apex_ppt.pipeline.render_deck", return_value=b"dummy_pptx"):
                                     mock_profile.return_value = MagicMock(
                                         audience="C-suite", tone="consulting", depth="standard",
                                         purpose="persuade", slide_count=6, to_dict=lambda: {}
@@ -110,7 +110,7 @@ class TestPptPipelineGrounding(unittest.TestCase):
         mock_store = MagicMock()
         opts = PptOptions(template="auto", source_mode="documents", force_new=True)
 
-        with patch("apex_ppt.context.ingest_all", return_value=[]):
+        with patch("app.features.ppt.apex_ppt.context.ingest_all", return_value=[]):
             result = run_pipeline(
                 user_query="Build a deck",
                 store=mock_store,
@@ -124,13 +124,13 @@ class TestPptPipelineGrounding(unittest.TestCase):
         mock_store = MagicMock()
         opts = PptOptions(template="startup_dark", source_mode="none", force_new=True)
 
-        with patch("apex_ppt.context.ingest_all", return_value=[]):
-            with patch("apex_ppt.profile.profile_request") as mock_profile:
-                with patch("apex_ppt.planner.plan_deck") as mock_plan:
-                    with patch("apex_ppt.content.generate_all_slides") as mock_content:
-                        with patch("apex_ppt.qa.run_qa") as mock_qa:
-                            with patch("apex_ppt.pipeline._suggest_followups", return_value=[]):
-                                with patch("apex_ppt.renderer.render_deck", return_value=b"dummy_pptx"):
+        with patch("app.features.ppt.apex_ppt.context.ingest_all", return_value=[]):
+            with patch("app.features.ppt.apex_ppt.profile.profile_request") as mock_profile:
+                with patch("app.features.ppt.apex_ppt.planner.plan_deck") as mock_plan:
+                    with patch("app.features.ppt.apex_ppt.content.generate_all_slides") as mock_content:
+                        with patch("app.features.ppt.apex_ppt.qa.run_qa") as mock_qa:
+                            with patch("app.features.ppt.apex_ppt.pipeline._suggest_followups", return_value=[]):
+                                with patch("app.features.ppt.apex_ppt.pipeline.render_deck", return_value=b"dummy_pptx"):
                                     mock_profile.return_value = MagicMock(
                                         audience="C-suite", tone="consulting", depth="standard",
                                         purpose="persuade", slide_count=6, to_dict=lambda: {}
@@ -212,11 +212,11 @@ class TestPptTemplatesEndpoint(unittest.TestCase):
 
     def test_templates_requires_jwt_auth(self):
         # With auth enabled, without JWT header returns 401
-        with patch("apex_backend.addons.auth.auth_middleware.is_auth_enabled", return_value=True):
+        with patch("app.core.auth.auth_middleware.is_auth_enabled", return_value=True):
             res = self.client.get("/ppt/templates")
             self.assertEqual(res.status_code, 401)
 
-    def test_templates_returns_9_items_default_first(self):
+    def test_templates_returns_12_items_default_first(self):
         jwt_token = make_test_jwt()
         res = self.client.get(
             "/ppt/templates",
@@ -227,7 +227,7 @@ class TestPptTemplatesEndpoint(unittest.TestCase):
         self.assertEqual(data.get("version"), 1)
         self.assertEqual(data.get("default"), DEFAULT_THEME)
         templates = data.get("templates", [])
-        self.assertEqual(len(templates), 9)
+        self.assertEqual(len(templates), 12)  # 9 original + light_neutral, dark_neutral, nse_indigo
         self.assertEqual(templates[0]["id"], DEFAULT_THEME)
         self.assertTrue(templates[0]["is_default"])
 

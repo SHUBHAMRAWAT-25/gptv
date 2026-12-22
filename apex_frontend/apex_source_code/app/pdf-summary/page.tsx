@@ -5,12 +5,12 @@ import { FileText, UploadCloud, X, CheckCircle2, AlertCircle, File, Download } f
 import { Button } from "@/components/ui/button";
 import { Card, CardHeader, CardTitle, CardDescription, CardContent, CardFooter } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
-import { getLoginId, getLoginIdSync, getSessionId } from "@/lib/api-client-helpers";
+import { getLoginId, getLoginIdSync, getSessionId } from "@/lib/api/api-client-helpers";
 import { getAssistantModeHint } from "@/lib/config";
-import { ChatInput } from "@/components/ChatInput";
-import { ChatArea, Message } from "@/components/ChatArea";
-import { getContentTypeFromFile } from "@/lib/api-client";
-import { PdfGeneratorButton } from "@/components/PdfGeneratorButton";
+import { ChatInput } from "@/features/chat/ChatInput";
+import { ChatArea, Message } from "@/features/chat/ChatArea";
+import { getContentTypeFromFile } from "@/lib/api/api-client";
+import { PdfGeneratorButton } from "@/features/pdf/PdfGeneratorButton";
 import { useTemporaryChat } from "@/context/TemporaryChatContext";
 
 interface FileWithPreview extends File {

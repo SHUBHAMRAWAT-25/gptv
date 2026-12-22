@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useRouter } from "next/navigation";
-import { logoutAndRedirect } from "@/lib/client-logout";
+import { logoutAndRedirect } from "@/lib/auth/client-logout";
 import {
   deleteChat,
   getChats,
@@ -33,8 +33,8 @@ import {
   renameChat,
   setChatStarred,
   type ChatSession,
-} from "@/lib/chat-storage";
-import { SkeletonChatList } from "./SkeletonChatList";
+} from "@/lib/chat/chat-storage";
+import { SkeletonChatList } from "@/features/chat/SkeletonChatList";
 import { ApiErrorState } from "./ApiErrorState";
 import {
   DropdownMenu,
@@ -55,13 +55,13 @@ import {
   copyTextToClipboard,
   downloadTextFile,
   sanitizeExportFilenameBase,
-} from "@/lib/chat-export";
+} from "@/lib/chat/chat-export";
 import {
   parseExportFile,
   exportToImportedChat,
   saveImportedChat,
   isImportedId,
-} from "@/lib/imported-chat-storage";
+} from "@/lib/chat/imported-chat-storage";
 import {
   Dialog,
   DialogContent,

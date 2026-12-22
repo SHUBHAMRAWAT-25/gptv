@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { publicLdapUser } from "@/ldap/map-user";
 import type { LdapUser } from "@/ldap/types";
 import { requireEnv } from "@/ldap/required-env";
-import { shouldUseSecureCookies } from "@/lib/cookie-security";
+import { shouldUseSecureCookies } from "@/lib/auth/cookie-security";
 
 export const LDAP_SESSION_COOKIE = "qsb_ldap_session";
 

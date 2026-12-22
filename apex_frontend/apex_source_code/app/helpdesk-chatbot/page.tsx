@@ -2,7 +2,7 @@
 import { useState } from "react";
 import { Sidebar } from "@/components/Sidebar";
 import { Header } from "@/components/Header";
-import { HelpdeskChatBot } from "@/components/HelpDeskChatBot";
+import { HelpdeskChatBot } from "@/features/chat/HelpDeskChatBot";
 import { FeatureRouteGuard } from "@/components/FeatureRouteGuard";
 import { cn } from "@/lib/utils";
 import { useSidebarLayout } from "@/hooks/useSidebarLayout";

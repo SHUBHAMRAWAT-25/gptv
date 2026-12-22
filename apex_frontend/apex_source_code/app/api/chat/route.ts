@@ -1,16 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { API_PATHS, DEFAULT_LOGIN_ID, NULL_SESSION_UUID } from '@/lib/constants/constants';
+import { API_PATHS, DEFAULT_LOGIN_ID, NULL_SESSION_UUID } from '@/lib/config/constants';
 import { randomUUID } from 'crypto';
 import { isPptBgStyle, isPptLayoutBias } from '@/lib/ppt-design-options';
-import { requireJWT, getJWTFromRequest } from '@/lib/jwt-middleware';
-import { sanitizeForLogging } from '@/lib/api-client';
-import { resolveApexBackendBaseUrl, resolveHelpdeskBaseUrl } from '@/lib/backend-url';
-import { chatRateLimiter, withTrafficControl, createHighTrafficResponse } from '@/lib/traffic-control';
+import { requireJWT, getJWTFromRequest } from '@/lib/auth/jwt-middleware';
+import { sanitizeForLogging } from '@/lib/api/api-client';
+import { resolveApexBackendBaseUrl, resolveHelpdeskBaseUrl } from '@/lib/api/backend-url';
+import { chatRateLimiter, withTrafficControl, createHighTrafficResponse } from '@/lib/api/traffic-control';
 import {
   createUserFriendlyErrorResponse,
   messageForHttpStatus,
   parseBackendErrorText,
-} from '@/lib/error-handler';
+} from '@/lib/api/error-handler';
 
 declare const Array: {
   isArray(arg: any): arg is any[];

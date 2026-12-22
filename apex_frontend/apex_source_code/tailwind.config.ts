@@ -6,6 +6,7 @@ export default {
   content: [
     "./pages/**/*.{ts,tsx}",
     "./components/**/*.{ts,tsx}",
+    "./features/**/*.{ts,tsx}",
     "./app/**/*.{ts,tsx}",
   ],
   prefix: "",

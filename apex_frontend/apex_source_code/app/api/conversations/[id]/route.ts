@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { API_PATHS } from '@/lib/constants/constants';
-import { requireJWT, getJWTFromRequest } from '@/lib/jwt-middleware';
-import { resolveApexBackendBaseUrl } from '@/lib/backend-url';
+import { API_PATHS } from '@/lib/config/constants';
+import { requireJWT, getJWTFromRequest } from '@/lib/auth/jwt-middleware';
+import { resolveApexBackendBaseUrl } from '@/lib/api/backend-url';
 
 const API_BASE_URL = resolveApexBackendBaseUrl();
 

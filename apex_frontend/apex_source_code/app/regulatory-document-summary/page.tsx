@@ -3,12 +3,12 @@
 import { useState } from "react";
 import { Sidebar } from "@/components/Sidebar";
 import { Header } from "@/components/Header";
-import { ProgressStepper } from "@/components/RegulatoryDocument/ProgressStepper";
-import { Step1Upload } from "@/components/RegulatoryDocument/Step1Upload";
-import { Step2Preprocess } from "@/components/RegulatoryDocument/Step2Preprocess";
-import { Step3SelectTemplate } from "@/components/RegulatoryDocument/Step3SelectTemplate";
-import { Step4Summarise } from "@/components/RegulatoryDocument/Step4Summarise";
-import { Step5Export } from "@/components/RegulatoryDocument/Step5Export";
+import { ProgressStepper } from "@/features/regulatory/document/ProgressStepper";
+import { Step1Upload } from "@/features/regulatory/document/Step1Upload";
+import { Step2Preprocess } from "@/features/regulatory/document/Step2Preprocess";
+import { Step3SelectTemplate } from "@/features/regulatory/document/Step3SelectTemplate";
+import { Step4Summarise } from "@/features/regulatory/document/Step4Summarise";
+import { Step5Export } from "@/features/regulatory/document/Step5Export";
 import { cn } from "@/lib/utils";
 
 type Step = 1 | 2 | 3 | 4 | 5;

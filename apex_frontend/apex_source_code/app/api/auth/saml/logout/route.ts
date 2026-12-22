@@ -4,8 +4,8 @@ import {
   SAML_NAME_ID_COOKIE,
   SAML_SESSION_INDEX_COOKIE,
   clearSamlLogoutCookies,
-} from "@/lib/saml-cookies";
-import { createIdp, createSp } from "@/lib/saml";
+} from "@/lib/auth/saml-cookies";
+import { createIdp, createSp } from "@/lib/auth/saml";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";

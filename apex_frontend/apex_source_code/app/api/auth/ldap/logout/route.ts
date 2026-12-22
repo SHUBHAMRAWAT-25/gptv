@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { clearLdapSessionCookie } from "@/ldap/session";
 import { safeNextPath } from "@/ldap/paths";
-import { clearSamlLogoutCookies, hasSamlSession } from "@/lib/saml-cookies";
+import { clearSamlLogoutCookies, hasSamlSession } from "@/lib/auth/saml-cookies";
 
 export const dynamic = "force-dynamic";
 

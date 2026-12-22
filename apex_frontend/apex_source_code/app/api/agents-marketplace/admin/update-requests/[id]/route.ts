@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getBackendProxyJwt } from "@/lib/server/backend-jwt";
 import { assertFeatureAllowed } from "@/lib/server/require-feature";
-import { resolveApexBackendBaseUrl } from "@/lib/backend-url";
+import { resolveApexBackendBaseUrl } from "@/lib/api/backend-url";
+import { backendAuthHeaders } from "@/lib/api/proxy";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -38,11 +38,7 @@ export async function POST(
     const body = await req.json().catch(() => ({}));
     const reviewNotes = body?.review_notes;
 
-    const jwtToken = await getBackendProxyJwt(req);
-    const headers: HeadersInit = {};
-    if (jwtToken) {
-      headers["Authorization"] = `Bearer ${jwtToken}`;
-    }
+    const headers = await backendAuthHeaders(req);
 
     // Determine the action endpoint
     const endpoint = action === "reject" ? "reject" : "approve";

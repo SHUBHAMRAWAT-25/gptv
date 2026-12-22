@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { ldapLoginBypassStatus } from "@/lib/auth-methods";
+import { ldapLoginBypassStatus } from "@/lib/auth/auth-methods";
 import { sanitizeUsername } from "@/ldap/dn";
 import { publicLdapUser } from "@/ldap/map-user";
 import { applyLdapSessionCookie, createLdapSessionToken } from "@/ldap/session";

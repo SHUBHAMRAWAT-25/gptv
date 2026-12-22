@@ -3,7 +3,7 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Trash2, FileText, Edit } from "lucide-react";
-import { compareTextDiff, DiffLine, DiffStatistics } from "@/lib/api-client";
+import { compareTextDiff, DiffLine, DiffStatistics } from "@/lib/api/api-client";
 
 export function TextDifferenceViewer() {
   const [originalContent, setOriginalContent] = useState("");

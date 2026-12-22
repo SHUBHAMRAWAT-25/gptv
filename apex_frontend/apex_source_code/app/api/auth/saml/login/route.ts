@@ -1,6 +1,6 @@
 import { isSsoLoginEnabled } from "@/ldap/config";
 import { safeNextPath } from "@/ldap/paths";
-import { createIdp, createSp } from "@/lib/saml";
+import { createIdp, createSp } from "@/lib/auth/saml";
 import { NextRequest, NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";

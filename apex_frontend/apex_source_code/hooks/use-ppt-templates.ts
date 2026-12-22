@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { fetchPptTemplates, FALLBACK_TEMPLATES } from '@/lib/ppt-templates';
-import { PptTemplate } from '@/components/PresentationWizard/types';
+import { PptTemplate } from '@/features/presentation/types';
 
 export function usePptTemplates(enabled: boolean = true) {
   return useQuery<PptTemplate[]>({

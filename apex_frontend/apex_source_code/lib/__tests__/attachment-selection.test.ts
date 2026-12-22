@@ -1,7 +1,7 @@
 // Run: node --test lib/__tests__/attachment-selection.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { selectAttachments } from "../attachment-selection.ts";
+import { selectAttachments } from "@/lib/chat/attachment-selection.ts";
 
 const f = (name: string, size = 10, lastModified = 1) => ({ name, size, lastModified });
 

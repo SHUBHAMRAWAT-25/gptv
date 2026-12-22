@@ -1,7 +1,7 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
-import { apiRateLimiter, chatRateLimiter, isHighTrafficResponse, createRateLimiter } from '@/lib/traffic-control';
-import { getRateLimitConfigForRoute } from '@/lib/traffic-control-config';
+import { apiRateLimiter, chatRateLimiter, isHighTrafficResponse, createRateLimiter } from '@/lib/api/traffic-control';
+import { getRateLimitConfigForRoute } from '@/lib/config/traffic-control-config';
 import { getLdapUserFromRequest, applyLdapIdentityHeaders } from "@/ldap/session";
 
 const MAX_UPLOAD_SIZE = 500 * 1024 * 1024; // 500MB - match backend's MAX_UPLOAD_BYTES

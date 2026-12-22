@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getBackendProxyJwt } from "@/lib/server/backend-jwt";
 import { assertFeatureAllowed } from "@/lib/server/require-feature";
-import { resolveApexBackendBaseUrl } from "@/lib/backend-url";
+import { resolveApexBackendBaseUrl } from "@/lib/api/backend-url";
+import { backendAuthHeaders } from "@/lib/api/proxy";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -44,11 +44,7 @@ export async function GET(
       );
     }
 
-    const jwtToken = await getBackendProxyJwt(req);
-    const headers: HeadersInit = {};
-    if (jwtToken) {
-      headers["Authorization"] = `Bearer ${jwtToken}`;
-    }
+    const headers = await backendAuthHeaders(req);
 
     const backendUrl = `${BACKEND_URL}/marketplace/admin/requests/${requestId}/yaml?login_id=${encodeURIComponent(loginId)}&session_id=${encodeURIComponent(sessionId)}`;
     console.log("[MARKETPLACE_ADMIN_REQUEST_YAML_GET] Fetching from backend:", backendUrl);

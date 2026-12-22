@@ -38,12 +38,12 @@ import {
 
 import { cn } from "@/lib/utils";
 
-import { clearLoginIdCache, getLoginId, getSessionId } from "@/lib/api-client-helpers";
-import { logoutAndRedirect } from "@/lib/client-logout";
-import { getJWTToken } from "@/lib/api-client";
+import { clearLoginIdCache, getLoginId, getSessionId } from "@/lib/api/api-client-helpers";
+import { logoutAndRedirect } from "@/lib/auth/client-logout";
+import { getJWTToken } from "@/lib/api/api-client";
 import { getApiConfig } from "@/lib/config";
-import { JWT_FALLBACK_TIMEOUT_MS } from "@/lib/constants/constants";
-import { UNIVERSAL_FEATURE_IDS, isFeatureAllowedById } from "@/lib/idam-feature-access";
+import { JWT_FALLBACK_TIMEOUT_MS } from "@/lib/config/constants";
+import { UNIVERSAL_FEATURE_IDS, isFeatureAllowedById } from "@/lib/auth/idam-feature-access";
 import { useElementCssVar } from "@/hooks/use-element-css-var";
 import { useTemporaryChat } from "@/context/TemporaryChatContext";
 

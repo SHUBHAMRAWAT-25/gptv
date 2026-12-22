@@ -7,8 +7,8 @@
 
 import { NextResponse } from 'next/server';
 import { NextRequest } from 'next/server';
-import { getJWTFromRequest } from '@/lib/jwt-middleware';
-import { jwtApiBypassEnabled } from '@/lib/app-security-config';
+import { getJWTFromRequest } from '@/lib/auth/jwt-middleware';
+import { jwtApiBypassEnabled } from '@/lib/config/app-security-config';
 
 // TypeScript type definitions for global objects
 declare const JSON: {

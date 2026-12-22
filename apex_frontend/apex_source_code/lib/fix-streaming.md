@@ -47,7 +47,7 @@ npm install --save-dev @types/node
 
 ## Testing the Fix
 
-1. Start the backend: `py -m uvicorn apex_backend.main:app --host 127.0.0.1 --port 5001`
+1. Start the backend: `py -m uvicorn app.main:app --host 127.0.0.1 --port 5001`
 2. Start the frontend: `npm run dev`
 3. Send a chat message and verify streaming works
 

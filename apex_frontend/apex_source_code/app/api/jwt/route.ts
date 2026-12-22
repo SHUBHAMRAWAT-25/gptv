@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { generateJWT } from '@/lib/jwt';
+import { generateJWT } from '@/lib/auth/jwt';
  
 // Force dynamic rendering since we use headers and session
 export const dynamic = 'force-dynamic';

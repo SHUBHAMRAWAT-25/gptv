@@ -6,7 +6,7 @@ import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
 import { ThemeProvider } from "next-themes";
 import { useState, useEffect } from "react";
-import { getLoginId } from "@/lib/api-client-helpers";
+import { getLoginId } from "@/lib/api/api-client-helpers";
 import { AccessDeniedPage } from "@/components/AccessDeniedPage";
 import { Loader2 } from "lucide-react";
 

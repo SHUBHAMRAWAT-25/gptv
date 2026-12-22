@@ -1,18 +1,18 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { MarketplaceLayout } from "@/components/MarketplaceLayout";
+import { MarketplaceLayout } from "@/features/marketplace/MarketplaceLayout";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { NSELoader } from "@/components/NSELoader";
 import { Check, X, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
-import { getLoginId, getSessionId } from "@/lib/api-client-helpers";
-import { getJWTToken } from "@/lib/api-client";
-import { AdminUpdateReviewPanel } from "@/components/AdminUpdateReviewPanel";
-import { AdminPendingReviewPanel } from "@/components/AdminPendingReviewPanel";
-import { AdminSkillPendingReviewPanel } from "@/components/AdminSkillPendingReviewPanel";
+import { getLoginId, getSessionId } from "@/lib/api/api-client-helpers";
+import { getJWTToken } from "@/lib/api/api-client";
+import { AdminUpdateReviewPanel } from "@/features/marketplace/AdminUpdateReviewPanel";
+import { AdminPendingReviewPanel } from "@/features/marketplace/AdminPendingReviewPanel";
+import { AdminSkillPendingReviewPanel } from "@/features/marketplace/AdminSkillPendingReviewPanel";
 import { ExternalLink } from "lucide-react";
 import Link from "next/link";
 

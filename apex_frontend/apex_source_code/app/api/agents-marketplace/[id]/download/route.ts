@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getBackendProxyJwt } from "@/lib/server/backend-jwt";
+import { backendAuthHeaders } from "@/lib/api/proxy";
 import { assertFeatureAllowed } from "@/lib/server/require-feature";
-import { resolveApexBackendBaseUrl } from "@/lib/backend-url";
+import { resolveApexBackendBaseUrl } from "@/lib/api/backend-url";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -38,11 +38,7 @@ export async function POST(
       );
     }
 
-    const jwtToken = await getBackendProxyJwt(req);
-    const headers: Record<string, string> = {};
-    if (jwtToken) {
-      headers["Authorization"] = `Bearer ${jwtToken}`;
-    }
+    const headers = await backendAuthHeaders(req);
 
     // Build query params
     const queryParams = new URLSearchParams({

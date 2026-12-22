@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getBackendProxyJwt } from "@/lib/server/backend-jwt";
 import { assertFeatureAllowed } from "@/lib/server/require-feature";
-import { resolveApexBackendBaseUrl } from "@/lib/backend-url";
+import { resolveApexBackendBaseUrl } from "@/lib/api/backend-url";
+import { backendAuthHeaders } from "@/lib/api/proxy";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -35,11 +35,7 @@ export async function GET(req: NextRequest, { params: paramsPromise }: { params:
       );
     }
 
-    const jwtToken = await getBackendProxyJwt(req);
-    const headers: HeadersInit = {};
-    if (jwtToken) {
-      headers["Authorization"] = `Bearer ${jwtToken}`;
-    }
+    const headers = await backendAuthHeaders(req);
 
     const backendRes = await fetch(
       `${BACKEND_URL}/marketplace/skills/admin/requests/${requestId}/markdown?login_id=${encodeURIComponent(loginId)}&session_id=${encodeURIComponent(sessionId)}`,

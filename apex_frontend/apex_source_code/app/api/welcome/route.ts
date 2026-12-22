@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { wrapApiCall } from '@/lib/api-wrapper';
+import { wrapApiCall } from '@/lib/api/api-wrapper';
 
 /**
  * Get welcome message from backend.

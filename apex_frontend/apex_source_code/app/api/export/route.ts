@@ -3,7 +3,7 @@ import {
   Document, Packer, Paragraph, TextRun, HeadingLevel,
   Table, TableRow, TableCell, BorderStyle, ShadingType, WidthType,
 } from "docx";
-import { createUserFriendlyErrorResponse, sanitizeErrorForUser, logErrorForDebugging } from "@/lib/error-handler";
+import { createUserFriendlyErrorResponse, sanitizeErrorForUser, logErrorForDebugging } from "@/lib/api/error-handler";
 
 // ── Shared types ──────────────────────────────────────────────────────────────
 

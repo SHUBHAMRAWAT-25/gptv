@@ -3,8 +3,8 @@
  * Only the paths below are forwarded; the backend's status codes and bodies are passed through.
  */
 import { NextRequest, NextResponse } from "next/server";
-import { resolveApexBackendBaseUrl } from "@/lib/backend-url";
-import { requireJWT, getJWTFromRequest } from "@/lib/jwt-middleware";
+import { resolveApexBackendBaseUrl } from "@/lib/api/backend-url";
+import { requireJWT, getJWTFromRequest } from "@/lib/auth/jwt-middleware";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;

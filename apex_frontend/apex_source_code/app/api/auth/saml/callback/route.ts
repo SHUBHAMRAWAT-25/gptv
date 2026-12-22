@@ -6,9 +6,9 @@ import {
   applyLdapSessionCookie,
   createLdapSessionToken,
 } from "@/ldap/session";
-import { applySamlLogoutCookies } from "@/lib/saml-cookies";
-import { createIdp, createSp, responseSigningFingerprint, samlBaseUrl } from "@/lib/saml";
-import { ldapUserFromSaml } from "@/lib/saml-user";
+import { applySamlLogoutCookies } from "@/lib/auth/saml-cookies";
+import { createIdp, createSp, responseSigningFingerprint, samlBaseUrl } from "@/lib/auth/saml";
+import { ldapUserFromSaml } from "@/lib/auth/saml-user";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";

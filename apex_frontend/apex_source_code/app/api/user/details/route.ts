@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 
 // Mark this route as dynamic to prevent static generation
 export const dynamic = 'force-dynamic';
-import { getProxyUserForRequest } from '@/lib/app-security-config';
+import { getProxyUserForRequest } from '@/lib/config/app-security-config';
 
 /**
  * API route to get user details including display name

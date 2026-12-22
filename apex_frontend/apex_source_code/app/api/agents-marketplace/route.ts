@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getBackendProxyJwt } from "@/lib/server/backend-jwt";
+import { backendAuthHeaders } from "@/lib/api/proxy";
 import { assertFeatureAllowed } from "@/lib/server/require-feature";
-import { resolveApexBackendBaseUrl } from "@/lib/backend-url";
+import { resolveApexBackendBaseUrl } from "@/lib/api/backend-url";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -34,17 +34,11 @@ export async function GET(req: NextRequest) {
     if (sort) backendParams.set("sort", sort);
     if (order) backendParams.set("order", order);
 
-    const jwtToken = await getBackendProxyJwt(req);
-    const headers: { [key: string]: string } = {
-      "Content-Type": "application/json",
-    };
-    if (jwtToken) {
-      headers["Authorization"] = `Bearer ${jwtToken}`;
-    }
+    const headers = await backendAuthHeaders(req, "application/json");
 
     console.log("[MARKETPLACE_AGENTS_GET] Backend URL:", `${BACKEND_URL}/agents-marketplace?${backendParams.toString()}`);
     console.log("[MARKETPLACE_AGENTS_GET] Headers:", headers);
-    console.log("[MARKETPLACE_AGENTS_GET] JWT Token present:", !!jwtToken);
+    console.log("[MARKETPLACE_AGENTS_GET] JWT Token present:", "Authorization" in headers);
 
     const backendRes = await fetch(
       `${BACKEND_URL}/agents-marketplace?${backendParams.toString()}`,

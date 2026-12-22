@@ -4,16 +4,16 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
 import Link from "next/link";
-import { MarketplaceLayout } from "@/components/MarketplaceLayout";
+import { MarketplaceLayout } from "@/features/marketplace/MarketplaceLayout";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { NSELoader } from "@/components/NSELoader";
 import { ThumbIcon, DownloadIcon, SearchIcon } from "@/components/IconComponents";
 import { Upload } from "lucide-react";
-import { AgentUpdateRequestModal } from "@/components/AgentUpdateRequestModal";
+import { AgentUpdateRequestModal } from "@/features/marketplace/AgentUpdateRequestModal";
 import { cn } from "@/lib/utils";
 import { useToast } from "@/hooks/use-toast";
-import { getLoginId, getSessionId } from "@/lib/api-client-helpers";
+import { getLoginId, getSessionId } from "@/lib/api/api-client-helpers";
 
 export interface Agent {
   id: number;

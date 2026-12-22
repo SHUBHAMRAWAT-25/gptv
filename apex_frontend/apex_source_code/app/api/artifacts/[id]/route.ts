@@ -1,8 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 
-import { resolveApexBackendBaseUrl } from "@/lib/backend-url";
-import { getJWTFromRequest } from "@/lib/jwt-middleware";
-import { createUserFriendlyErrorResponse, sanitizeErrorForUser, logErrorForDebugging } from "@/lib/error-handler";
+import { resolveApexBackendBaseUrl } from "@/lib/api/backend-url";
+import { getJWTFromRequest } from "@/lib/auth/jwt-middleware";
+import { createUserFriendlyErrorResponse, sanitizeErrorForUser, logErrorForDebugging } from "@/lib/api/error-handler";
 
 const API_BASE = resolveApexBackendBaseUrl();
 

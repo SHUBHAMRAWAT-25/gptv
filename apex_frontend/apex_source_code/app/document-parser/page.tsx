@@ -3,9 +3,9 @@
 import { useEffect, useState } from "react";
 import { Sidebar } from "@/components/Sidebar";
 import { Header } from "@/components/Header";
-import { DocumentParser } from "@/components/DocumentParser/DocumentParser";
+import { DocumentParser } from "@/features/document-parser/DocumentParser";
 import { cn } from "@/lib/utils";
-import { logClientAudit } from "@/lib/audit-client";
+import { logClientAudit } from "@/lib/api/audit-client";
 
 export default function DocumentParserPage() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(true);

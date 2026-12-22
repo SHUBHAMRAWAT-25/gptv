@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
-import { API_PATHS } from "@/lib/constants/constants";
-import { requireJWT, getJWTFromRequest } from "@/lib/jwt-middleware";
+import { API_PATHS } from "@/lib/config/constants";
+import { requireJWT, getJWTFromRequest } from "@/lib/auth/jwt-middleware";
 
 export const dynamic = "force-dynamic";
 

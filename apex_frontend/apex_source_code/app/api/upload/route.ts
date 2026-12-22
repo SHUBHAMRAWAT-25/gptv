@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { API_PATHS } from '@/lib/constants/constants';
-import { requireJWT, getJWTFromRequest } from '@/lib/jwt-middleware';
-import { sanitizeForLogging } from '@/lib/api-client';
+import { API_PATHS } from '@/lib/config/constants';
+import { requireJWT, getJWTFromRequest } from '@/lib/auth/jwt-middleware';
+import { sanitizeForLogging } from '@/lib/api/api-client';
 import {
   createUserFriendlyErrorResponse,
   logErrorForDebugging,
   messageForHttpStatus,
   parseBackendErrorText,
-} from '@/lib/error-handler';
+} from '@/lib/api/error-handler';
 
 export async function POST(request: NextRequest) {
   // Log incoming request at the start

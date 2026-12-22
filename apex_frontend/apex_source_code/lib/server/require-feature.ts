@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
-import { enforceServerSideIdamFeatures } from "@/lib/app-security-config";
+import { enforceServerSideIdamFeatures } from "@/lib/config/app-security-config";
 import {
   accessFromValidationEnvelope,
   isFeatureAllowedById,
   type FeatureAccessContext,
-} from "@/lib/idam-feature-access";
+} from "@/lib/auth/idam-feature-access";
 import { fetchIdamValidationJson, resolveIdamInputString } from "@/lib/server/idam-validation-server";
 
 export async function getServerFeatureAccess(

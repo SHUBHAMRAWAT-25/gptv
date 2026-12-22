@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getBackendProxyJwt } from "@/lib/server/backend-jwt";
 import { assertFeatureAllowed } from "@/lib/server/require-feature";
-import { resolveApexBackendBaseUrl } from "@/lib/backend-url";
+import { resolveApexBackendBaseUrl } from "@/lib/api/backend-url";
+import { backendAuthHeaders, forwardJsonOrError } from "@/lib/api/proxy";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -44,31 +44,15 @@ export async function POST(
       backendFormData.append(key, value);
     }
 
-    const jwtToken = await getBackendProxyJwt(req);
-    const headers: HeadersInit = {};
-    if (jwtToken) {
-      headers["Authorization"] = `Bearer ${jwtToken}`;
-    }
+    const headers = await backendAuthHeaders(req);
 
-    const backendRes = await fetch(
+    return await forwardJsonOrError(
       `${BACKEND_URL}/marketplace/agents/${agentId}/request-update-multipart?login_id=${encodeURIComponent(loginId)}&session_id=${encodeURIComponent(sessionId || "")}`,
       {
         method: "POST",
         headers,
         body: backendFormData,
-      }
-    );
-
-    if (!backendRes.ok) {
-      const errorData = await backendRes.json().catch(() => ({}));
-      return NextResponse.json(
-        errorData || { message: "Failed to submit update request" },
-        { status: backendRes.status }
-      );
-    }
-
-    const data = await backendRes.json();
-    return NextResponse.json(data);
+      }, { message: "Failed to submit update request" });
   } catch (error) {
     console.error("[AGENTS_MARKETPLACE_REQUEST_UPDATE_POST]", error);
     return NextResponse.json(

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getBackendProxyJwt } from "@/lib/server/backend-jwt";
 import { assertFeatureAllowed } from "@/lib/server/require-feature";
-import { resolveApexBackendBaseUrl } from "@/lib/backend-url";
+import { resolveApexBackendBaseUrl } from "@/lib/api/backend-url";
+import { backendAuthHeaders, forwardJson } from "@/lib/api/proxy";
 
 export const dynamic = "force-dynamic";
 export const revalidate = 0;
@@ -41,11 +41,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const jwtToken = await getBackendProxyJwt(req);
-    const headers: HeadersInit = {};
-    if (jwtToken) {
-      headers["Authorization"] = `Bearer ${jwtToken}`;
-    }
+    const headers = await backendAuthHeaders(req);
 
     const backendFormData = new FormData();
     backendFormData.append("yaml_file", file);
@@ -54,26 +50,13 @@ export async function POST(req: NextRequest) {
     backendFormData.append("category", category);
     backendFormData.append("tags", tags || "");
 
-    const backendRes = await fetch(
+    return await forwardJson(
       `${BACKEND_URL}/agents/upload?login_id=${encodeURIComponent(loginId)}&session_id=${encodeURIComponent(sessionId)}`,
       {
         method: "POST",
         headers,
         body: backendFormData,
-      }
-    );
-
-    if (!backendRes.ok) {
-      const errorData = await backendRes.json().catch(() => ({}));
-      console.error("[MARKETPLACE_UPLOAD_POST] Backend error:", errorData);
-      return NextResponse.json(
-        { message: "We are currently experiencing heavy traffic. Please wait a moment and try again." },
-        { status: backendRes.status }
-      );
-    }
-
-    const data = await backendRes.json();
-    return NextResponse.json(data);
+      }, "MARKETPLACE_UPLOAD_POST");
   } catch (error) {
     console.error("[MARKETPLACE_UPLOAD_POST]", error);
     return NextResponse.json(
