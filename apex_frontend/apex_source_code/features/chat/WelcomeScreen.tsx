@@ -34,6 +34,7 @@ import {
 import { Button } from "@/components/ui/button";
 
 import { Mail, FileText, X, ClipboardList, ChevronLeft, ChevronRight, Presentation, LayoutGrid, Moon, Eye, EyeOff, Lock } from "lucide-react";
+import { useKnowledgeBaseStatus } from "@/features/knowledge-base/useKnowledgeBaseStatus";
 
 import { useTemporaryChat } from "@/context/TemporaryChatContext";
 
@@ -55,7 +56,7 @@ import { makeHandleCheck } from "@/features/chat/welcome-screen/dual-llm-check";
 import { makeHandleSendMessage, makeHandleRegenerate } from "@/features/chat/welcome-screen/send-message";
 import { makeHandleSummaryGenerate } from "@/features/chat/welcome-screen/summary-generate";
 import { makeHandleEditMessage } from "@/features/chat/welcome-screen/edit-message";
-import { BUBBLE_COLORS, getModeLabel, getModeIcon, getGridIcon, FEATURE_LIST, PINNED_MODES, MODE_SAMPLE_PROMPTS, SUGGESTED_PROMPTS } from "@/features/chat/welcome-screen/modes";
+import { BUBBLE_COLORS, getModeLabel, getModeIcon, getGridIcon, FEATURE_LIST as BASE_FEATURE_LIST, KNOWLEDGE_BASE_FEATURE, PINNED_MODES, MODE_SAMPLE_PROMPTS, SUGGESTED_PROMPTS } from "@/features/chat/welcome-screen/modes";
 
 interface WelcomeScreenProps {
 
@@ -168,6 +169,9 @@ export function WelcomeScreen({ chatId, threadNavEpoch = 0, onChatChange, onScro
   const [isBubbleOpen, setIsBubbleOpen] = useState(false);
   const [displayName, setDisplayName] = useState("there");
   const [isMCPConnectorOpen, setIsMCPConnectorOpen] = useState(false);
+  // Knowledge Base item: shown only while the backend flag KNOWLEDGE_BASE_ENABLED is on.
+  const knowledgeBaseEnabled = useKnowledgeBaseStatus();
+  const FEATURE_LIST = knowledgeBaseEnabled ? [...BASE_FEATURE_LIST, KNOWLEDGE_BASE_FEATURE] : BASE_FEATURE_LIST;
   // Image generation is always shown and opens IMAGE_GEN_REDIRECT_URL (backend llm.env / .env) in a new tab.
   const imageGenUrlRef = useRef<string | null>(null);
   // True once the backend has answered, so "no link set" is known rather than "not loaded yet".

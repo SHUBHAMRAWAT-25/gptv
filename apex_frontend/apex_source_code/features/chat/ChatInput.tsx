@@ -38,6 +38,7 @@ import { CHAT_MAX_ATTACHMENTS_PER_MESSAGE } from "@/lib/chat/long-paste-as-docum
 import { getChatConfig } from "@/lib/config";
 
 import { selectAttachments } from "@/lib/chat/attachment-selection";
+import { KNOWLEDGE_BASE_MODE } from "@/features/knowledge-base/useKnowledgeBaseStatus";
 
 import {
   autocorrectLastWord,
@@ -714,6 +715,10 @@ export function ChatInput({
         } else if (selectedMode === "pdf summary") {
 
           hint = "pdf summary";
+
+        } else if (selectedMode === KNOWLEDGE_BASE_MODE) {
+
+          hint = KNOWLEDGE_BASE_MODE; // answered from the NSE circulars knowledge base
 
         } else if (selectedMode === "code debugger") {
 

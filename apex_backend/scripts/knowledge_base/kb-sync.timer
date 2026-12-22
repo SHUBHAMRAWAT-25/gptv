@@ -1,0 +1,11 @@
+# Runs the sync daily at 20:30 (after NSE's evening circulars); Persistent catches up missed runs.
+[Unit]
+Description=Daily APEX Knowledge Base sync
+
+[Timer]
+OnCalendar=*-*-* 20:30:00
+Persistent=true
+RandomizedDelaySec=10m
+
+[Install]
+WantedBy=timers.target

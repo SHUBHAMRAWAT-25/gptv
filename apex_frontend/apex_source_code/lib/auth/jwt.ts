@@ -86,9 +86,14 @@ const PDF_PERMISSIONS = [
  *
  * @param sessionId - The session ID to use as jti claim
  * @param additionalClaims - Optional additional claims to include in the token
+ * @param subject - Signed-in user for the sub claim (server-verified); default used when absent
  * @returns JWT token string
  */
-export async function generateJWT(sessionId: string, additionalClaims: Record<string, any> = {}): Promise<string> {
+export async function generateJWT(
+  sessionId: string,
+  additionalClaims: Record<string, any> = {},
+  subject?: string
+): Promise<string> {
   const now = Math.floor(Date.now() / 1000); // Current timestamp in seconds
 
   const token = await new SignJWT({
@@ -99,7 +104,7 @@ export async function generateJWT(sessionId: string, additionalClaims: Record<st
     .setIssuedAt(now) // iat
     .setNotBefore(now) // nbf (same as iat)
     .setExpirationTime(now + JWT_TTL_SECONDS) // exp
-    .setSubject(JWT_CLAIMS.sub) // sub
+    .setSubject(subject || JWT_CLAIMS.sub) // sub
     .setAudience(JWT_CLAIMS.aud) // aud
     .setIssuer(JWT_CLAIMS.iss) // iss
     .setJti(sessionId) // jti (sessionId, not random UUID)
@@ -120,7 +125,8 @@ export async function generateJWT(sessionId: string, additionalClaims: Record<st
 export async function generatePdfJWT(
   sessionId: string,
   pdfPermissions: string[] = [...PDF_PERMISSIONS],
-  pdfClaims: Record<string, any> = {}
+  pdfClaims: Record<string, any> = {},
+  subject?: string
 ): Promise<string> {
   const now = Math.floor(Date.now() / 1000); // Current timestamp in seconds
 
@@ -133,7 +139,7 @@ export async function generatePdfJWT(
     .setIssuedAt(now) // iat
     .setNotBefore(now) // nbf (same as iat)
     .setExpirationTime(now + JWT_TTL_SECONDS) // exp
-    .setSubject(JWT_CLAIMS.sub) // sub
+    .setSubject(subject || JWT_CLAIMS.sub) // sub
     .setAudience(JWT_CLAIMS.aud) // aud
     .setIssuer(JWT_CLAIMS.iss) // iss
     .setJti(sessionId) // jti (sessionId, not random UUID)

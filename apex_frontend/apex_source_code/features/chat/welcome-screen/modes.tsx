@@ -3,7 +3,8 @@
  * Moved out of the WelcomeScreen component unchanged; none of it depends on component state.
  */
 import React from "react";
-import { Mail, Presentation, FileText, Code, ClipboardList, BookOpen, Pencil, AlertTriangle, ClipboardCheck, RefreshCw, GraduationCap, Headphones, Image, Check } from "lucide-react";
+import { Mail, Presentation, FileText, Code, ClipboardList, BookOpen, Pencil, AlertTriangle, ClipboardCheck, RefreshCw, GraduationCap, Headphones, Image, Check, Library } from "lucide-react";
+import { KNOWLEDGE_BASE_MODE } from "@/features/knowledge-base/useKnowledgeBaseStatus";
 
 export const BUBBLE_COLORS: Record<string, string> = {
   "email assistant": "#312B8B",
@@ -20,7 +21,8 @@ export const BUBBLE_COLORS: Record<string, string> = {
   "client communication": "#0284C7",
   "text-difference": "#10B981",
   "mcp-connector": "#7C3AED",
-  "image-generation": "#DB2777"
+  "image-generation": "#DB2777",
+  [KNOWLEDGE_BASE_MODE]: "#0F766E"
 };
 
 export const getModeLabel = (mode: string): string => {
@@ -39,7 +41,8 @@ export const getModeLabel = (mode: string): string => {
     "client communication": "Client Communication",
     "text-difference": "Text Difference",
     "mcp-connector": "MCP Connector",
-    "image-generation": "Image generation"
+    "image-generation": "Image generation",
+    [KNOWLEDGE_BASE_MODE]: "Knowledge Base"
   };
   return labels[mode] ?? mode;
 };
@@ -62,6 +65,7 @@ export const getModeIcon = (mode: string, size = "h-3 w-3"): React.ReactNode => 
     case "text-difference": return <FileText className={cls} />;
     case "mcp-connector": return <FileText className={cls} />;
     case "image-generation": return <Image className={cls} />;
+    case KNOWLEDGE_BASE_MODE: return <Library className={cls} />;
     default: return <Check className={cls} />; // Return a default icon instead of null
   }
 };
@@ -84,6 +88,7 @@ export const getGridIcon = (mode: string): React.ReactNode => {
     case "text-difference": return <FileText className={cls} />;
     case "mcp-connector": return <FileText className={cls} />;
     case "image-generation": return <Image className={cls} />;
+    case KNOWLEDGE_BASE_MODE: return <Library className={cls} />;
     default: return <Check className={cls} />; // Return a default icon instead of null
   }
 };
@@ -106,6 +111,9 @@ export const FEATURE_LIST = [
   { mode: "image-generation", label: "Image generation", tooltip: "Open the image generation tool" },
 ];
 
+// Shown only while the backend flag KNOWLEDGE_BASE_ENABLED is on (see WelcomeScreen).
+export const KNOWLEDGE_BASE_FEATURE = { mode: KNOWLEDGE_BASE_MODE, label: "Knowledge Base", tooltip: "Ask questions answered from NSE circulars" };
+
 export const PINNED_MODES = ["email assistant", "presentation", "pdf summary", "meeting notes"];
 
 export const MODE_SAMPLE_PROMPTS: Record<string, string> = {
@@ -123,7 +131,8 @@ export const MODE_SAMPLE_PROMPTS: Record<string, string> = {
   "client communication": "Draft a customer-friendly response to this support escalation.",
   "text-difference": "Paste original text in the first area and modified text in the second area to compare differences",
   "mcp-connector": "Query NSE India data sources for CXOs, Board of Directors, and other corporate information",
-  "image-generation": "A photorealistic product photo of a smartwatch on a marble desk, soft studio lighting"
+  "image-generation": "A photorealistic product photo of a smartwatch on a marble desk, soft studio lighting",
+  [KNOWLEDGE_BASE_MODE]: "What circulars did NSE issue this week on Currency Derivatives?"
 };
 
 export const SUGGESTED_PROMPTS = [

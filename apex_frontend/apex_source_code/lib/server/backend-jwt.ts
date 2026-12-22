@@ -9,6 +9,7 @@
 import type { NextRequest } from "next/server";
 import { generateJWT } from "@/lib/auth/jwt";
 import { getJWTFromRequest } from "@/lib/auth/jwt-middleware";
+import { jwtSubjectFromRequest } from "@/lib/server/jwt-subject";
 
 const SESSION_UUID_RE =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -38,7 +39,7 @@ export async function getBackendProxyJwt(req: NextRequest): Promise<string | nul
     return null;
   }
   try {
-    return await generateJWT(sid);
+    return await generateJWT(sid, {}, await jwtSubjectFromRequest(req));
   } catch {
     return null;
   }

@@ -102,3 +102,16 @@ def include_routers(app: FastAPI) -> None:
                 "Set PPT_CREATOR_ENABLED=false to suppress this warning.",
                 exc,
             )
+
+    # Knowledge Base router (feature-flagged: KNOWLEDGE_BASE_ENABLED, default off)
+    try:
+        from app.features.knowledge_base.config import get_knowledge_base_settings
+
+        if get_knowledge_base_settings().enabled:
+            from app.features.knowledge_base.router import router as knowledge_base_router
+
+            app.include_router(knowledge_base_router)
+            app.include_router(knowledge_base_router, prefix="/apex-backend")
+            logger.info("Knowledge Base feature enabled and routes registered")
+    except Exception as exc:
+        logger.warning("Knowledge Base routes not registered: %s", exc)

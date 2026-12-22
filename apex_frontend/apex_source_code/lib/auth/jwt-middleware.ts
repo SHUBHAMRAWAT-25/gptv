@@ -2,6 +2,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { jwtApiBypassEnabled } from "@/lib/config/app-security-config";
 import { validateJWT, extractBearerToken, generateJWT, validatePdfJWT, generatePdfJWT, hasPdfPermission, arePdfOperationsEnabled } from "./jwt";
+import { jwtSubjectFromRequest } from "@/lib/server/jwt-subject";
 
 const SESSION_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -191,7 +192,7 @@ export async function getJWTFromRequest(request: NextRequest): Promise<string | 
     const sid = sessionIdFromRequest(request);
     if (sid) {
       try {
-        return await generateJWT(sid);
+        return await generateJWT(sid, {}, await jwtSubjectFromRequest(request));
       } catch {
         /* fall through to bearer */
       }
@@ -220,7 +221,7 @@ export async function getPdfJWTFromRequest(request: NextRequest): Promise<string
     const sid = sessionIdFromRequest(request);
     if (sid) {
       try {
-        return await generatePdfJWT(sid);
+        return await generatePdfJWT(sid, undefined, {}, await jwtSubjectFromRequest(request));
       } catch {
         /* fall through to bearer */
       }
