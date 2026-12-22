@@ -116,7 +116,7 @@ NSE requests (`api.py`, `downloader.py`) alone go through `NSE_PROXY_HOST`/`NSE_
 | `sources/nse_circulars/` | `api.py` (nseindia `/api/circulars`), `downloader.py` (domain allowlist, size caps, safe ZIP), `extractor.py` (reuses `libs/file_parsers.py`) |
 | `ingest/` | `chunker.py`, `pipeline.py` (dedupe → download → hash → extract → chunk → embed → replace), `sync.py` (CLI + lock) |
 
-**Sync:** `cd apex_backend/src && python -m apex_backend.features.knowledge_base.ingest.sync [--from YYYY-MM-DD --to YYYY-MM-DD --force --limit N]`.
+**Sync:** `cd apex_backend/src && python -m apex_backend.features.knowledge_base.ingest.sync [--from DD-MM-YYYY --to DD-MM-YYYY --force --limit N]`.
 First run = last `KNOWLEDGE_BASE_INITIAL_DAYS` (7); later runs resume from the last success minus `KNOWLEDGE_BASE_OVERLAP_DAYS`. Old circulars are never deleted.
 Daily schedule example: `apex_backend/scripts/knowledge_base/kb-sync.{service,timer}`; env keys: `scripts/knowledge_base/knowledge_base_env.example`.
 Text limits come from `libs/file_parsers.py` (`MAX_TOTAL_CHARS` 80k per file, 100 rows per sheet).
@@ -147,6 +147,7 @@ Helpdesk QA service · email splitter API · image-gen provider.
 | `lib/idam-feature-access.ts`, `lib/feature-visibility.ts`, `components/FeatureRouteGuard.tsx` | Per-user feature access from IDAM `AUM_FEATURE_OPTIONS`. `UNIVERSAL_FEATURE_IDS` always visible. |
 | `lib/traffic-control*.ts`, `high-traffic-handler.ts` | Client/server rate limiting & circuit breaker (`RATE_LIMIT_*`, `CIRCUIT_BREAKER_*`). |
 | `lib/saml*.ts`, `lib/ldap/`, `lib/jwt*.ts`, `actions/` | Auth (SAML / LDAP / JWT). |
+| `lib/server/jwt-subject.ts` | Signed-in user (LDAP session cookie, else proxy header) → backend token `sub`; must equal the `user` sent to `/chat`. |
 | `hooks/`, `context/TemporaryChatContext.tsx` | React hooks, temporary-chat context. |
 
 **Run:** `npm run dev` · **Build:** `npm run build` · **Lint:** `npm run lint`.

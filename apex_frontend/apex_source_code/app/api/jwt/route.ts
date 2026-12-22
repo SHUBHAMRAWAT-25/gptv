@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { generateJWT } from '@/lib/jwt';
+import { jwtSubjectFromRequest } from '@/lib/server/jwt-subject';
  
 // Force dynamic rendering since we use headers and session
 export const dynamic = 'force-dynamic';
@@ -43,7 +44,7 @@ export async function GET(request: NextRequest) {
       );
     }
  
-    const token = await generateJWT(sessionId);
+    const token = await generateJWT(sessionId, {}, await jwtSubjectFromRequest(request));
    
     const result = {
       success: true,
