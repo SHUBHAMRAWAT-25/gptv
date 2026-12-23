@@ -8,7 +8,7 @@ from typing import Any, Dict, List
 from fastapi import APIRouter
 from starlette.responses import JSONResponse
 
-from apex_ppt.themes import DEFAULT_THEME, _THEMES, Theme
+from apex_ppt.themes import DEFAULT_THEME, SELECTABLE_THEMES, Theme, get_theme
 
 logger = logging.getLogger(__name__)
 
@@ -40,9 +40,9 @@ def _theme_to_dict(t: Theme) -> Dict[str, Any]:
 
 @router.get("/templates")
 async def get_templates():
-    """Return available PPT templates ordered: default first, then nse, consulting, general, dark."""
+    """Return selectable PPT templates ordered: default first, then nse, consulting, general, dark."""
     category_order = {"nse": 1, "consulting": 2, "general": 3, "dark": 4}
-    themes = list(_THEMES.values())
+    themes = [get_theme(name) for name in SELECTABLE_THEMES]
 
     def sort_key(t: Theme):
         is_def = 0 if t.name == DEFAULT_THEME else 1

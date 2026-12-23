@@ -15,23 +15,12 @@ export const PPT_LAYOUT_BIAS_OPTIONS: { id: PptLayoutBias; label: string; hint: 
   { id: "minimal", label: "Minimal", hint: "Simple title and text slides" },
 ];
 
-export const PPT_BG_STYLE_OPTIONS: { id: PptBgStyle; label: string; theme: string | null }[] = [
-  { id: "auto", label: "From template", theme: null },
-  { id: "light", label: "Light", theme: "light_neutral" },
-  { id: "dark", label: "Dark", theme: "dark_neutral" },
-  { id: "brand", label: "NSE Brand", theme: "nse_indigo" },
-  { id: "neon", label: "Neon", theme: "startup_dark" },
-];
-
-/** Template that a background choice selects (null = keep the chosen template). */
-export function themeForBackground(bg: PptBgStyle): string | null {
-  return PPT_BG_STYLE_OPTIONS.find((o) => o.id === bg)?.theme ?? null;
-}
+const PPT_BG_STYLES: readonly string[] = ["auto", "light", "dark", "brand", "neon"];
 
 export function isPptLayoutBias(value: unknown): value is PptLayoutBias {
   return PPT_LAYOUT_BIAS_OPTIONS.some((o) => o.id === value);
 }
 
 export function isPptBgStyle(value: unknown): value is PptBgStyle {
-  return PPT_BG_STYLE_OPTIONS.some((o) => o.id === value);
+  return typeof value === "string" && PPT_BG_STYLES.includes(value);
 }

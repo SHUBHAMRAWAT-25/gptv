@@ -23,7 +23,7 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional, Tuple
 
 from . import llm_json, prompts
-from .themes import all_theme_names, get_theme
+from .themes import all_theme_names, canonical_theme, get_theme
 
 
 # ── Keyword sieve ──────────────────────────────────────────────────────────
@@ -121,17 +121,28 @@ def _extract_requested_theme(text: str) -> str:
     low = text.lower()
     for name in all_theme_names():
         if name in low or name.replace("_", " ") in low:
-            return name
-    # "mckinsey blue", "bcg green", "bain red", "startup" etc.
+            return canonical_theme(name)
+    if "theme" not in low:
+        return ""
+    # Picker labels whose id differs from the label.
+    for label, canonical in (
+        ("green", "bcg_green"),
+        ("red", "bain_red"),
+        ("gr[ea]y", "light_neutral"),
+        ("dark", "dark_neutral"),
+    ):
+        if re.search(rf"\bnse {label}\b", low):
+            return canonical
+    # "mckinsey", "bcg", "bain", "startup" etc.
     for fragment, canonical in (
-        ("mckinsey", "mckinsey_blue"),
+        ("mckinsey", "nse_blue"),
         ("bcg", "bcg_green"),
         ("bain", "bain_red"),
-        ("corporate", "corporate_neutral"),
-        ("startup", "startup_dark"),
-        ("dark", "startup_dark"),
+        ("corporate", "nse_corporate"),
+        ("startup", "dark_neutral"),
+        ("dark", "dark_neutral"),
     ):
-        if fragment in low and "theme" in low:
+        if fragment in low:
             return canonical
     return ""
 

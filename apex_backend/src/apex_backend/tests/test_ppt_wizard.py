@@ -27,7 +27,7 @@ except ImportError:
     from main import app
     from addons.auth.jwt_auth import base64_url_encode, get_jwt_secret
 
-from apex_backend.libs.apex_ppt.themes import all_theme_names, DEFAULT_THEME, get_theme
+from apex_backend.libs.apex_ppt.themes import all_theme_names, DEFAULT_THEME, SELECTABLE_THEMES, get_theme
 from apex_backend.libs.apex_ppt.context import AssembledContext, Chunk, InsightPool
 from apex_backend.libs.apex_ppt.qa import grounding_check, QAReport, run_qa
 from apex_backend.libs.apex_ppt.pipeline import run_pipeline
@@ -120,6 +120,17 @@ class TestPptPipelineGrounding(unittest.TestCase):
             self.assertEqual(result.get("confidence"), 0.0)
             self.assertIn("No source documents were attached", result.get("report", ""))
 
+    def test_text_upload_and_pasted_text_are_ingested(self):
+        """.txt uploads (and the wizard's pasted-text file) are stored as CodeFile.content."""
+        from apex_backend.libs.tools.store import FileStore
+        from apex_backend.libs.apex_ppt.context import ingest_all
+
+        store = FileStore()
+        store.add_file("presentation-source.txt", b"Q3 revenue grew 12% to Rs 4,200 crore.")
+        chunks = ingest_all(store)
+        self.assertTrue(chunks)
+        self.assertIn("Q3 revenue grew 12%", chunks[0].text)
+
     def test_explicit_template_wins_over_intent_and_plan(self):
         mock_store = MagicMock()
         opts = PptOptions(template="startup_dark", source_mode="none", force_new=True)
@@ -206,6 +217,32 @@ class TestStrictQAGrounding(unittest.TestCase):
         self.assertFalse(any("12,500" in b for b in slide2_bullets))
 
 
+class TestThemeChangeOnOpenDeck(unittest.TestCase):
+    def test_every_picker_label_restyles_the_deck_without_llm(self):
+        from apex_backend.libs.apex_ppt import llm_json, pipeline, state
+
+        slides = [{"layout": "title_bullets", "index": 1, "action_title": "Revenue grew 12% in FY25",
+                   "bullets": ["Revenue rose 12%", "Costs fell 3%"], "speaker_notes": "Notes."}]
+        for theme_id in SELECTABLE_THEMES:
+            with self.subTest(theme=theme_id):
+                start = next(t for t in SELECTABLE_THEMES if t != theme_id)
+                store = MagicMock(spec=["raw_bytes"], raw_bytes={})
+                session = state.get_or_create_session(store)
+                session.set_active_deck(
+                    state.DeckState.from_dict({"title": "T", "theme": start, "slides": slides}), action="init")
+                context = AssembledContext(chunks=[], idf={}, insights=InsightPool(),
+                                           total_chars=0, full_text_preview="")
+                label = get_theme(theme_id).label
+                with patch.object(pipeline.context_mod, "assemble_context", return_value=context), \
+                        patch.object(llm_json, "call_json", side_effect=AssertionError("LLM called")):
+                    result = run_pipeline(f"Change theme to {label}", store)
+                self.assertTrue(result["ppt_bytes"])
+                self.assertEqual(session.active_deck.theme, theme_id)
+                self.assertEqual(session.active_deck.slides[0]["bullets"], slides[0]["bullets"])
+                # The frontend reads the current theme from this line.
+                self.assertIn(f"Theme: `{label}`", result["report"])
+
+
 class TestPptTemplatesEndpoint(unittest.TestCase):
     def setUp(self):
         self.client = TestClient(app)
@@ -216,7 +253,7 @@ class TestPptTemplatesEndpoint(unittest.TestCase):
             res = self.client.get("/ppt/templates")
             self.assertEqual(res.status_code, 401)
 
-    def test_templates_returns_12_items_default_first(self):
+    def test_templates_returns_selectable_themes_default_first(self):
         jwt_token = make_test_jwt()
         res = self.client.get(
             "/ppt/templates",
@@ -227,7 +264,10 @@ class TestPptTemplatesEndpoint(unittest.TestCase):
         self.assertEqual(data.get("version"), 1)
         self.assertEqual(data.get("default"), DEFAULT_THEME)
         templates = data.get("templates", [])
-        self.assertEqual(len(templates), 12)  # 9 original + light_neutral, dark_neutral, nse_indigo
+        self.assertEqual({t["id"] for t in templates}, set(SELECTABLE_THEMES))
+        for t in templates:
+            self.assertTrue(t["label"].startswith("NSE "))
+            self.assertTrue(t["description"])
         self.assertEqual(templates[0]["id"], DEFAULT_THEME)
         self.assertTrue(templates[0]["is_default"])
 

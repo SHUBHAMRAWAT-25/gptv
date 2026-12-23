@@ -5,12 +5,9 @@ A Theme is a pure data object — the renderer reads it and applies values
 directly to shapes. We keep everything in hex + point sizes so it's easy
 to preview, diff, and edit by hand.
 
-Five themes are shipped:
-    mckinsey_blue      — deep navy + bright accent, serif title / sans body
-    bcg_green          — forest green + gold accent, crisp modern sans
-    bain_red           — crimson + slate, editorial sans
-    corporate_neutral  — corporate grey/blue, safe for any audience
-    startup_dark       — dark background, neon accents (YC / demo day vibe)
+Users choose from the visually distinct themes in ``SELECTABLE_THEMES``. The rest
+look too similar to one of those; they stay registered so saved decks still render,
+and ``canonical_theme`` maps them to their replacement for new decks.
 
 Sizing (16:9 slide, 13.333 x 7.5 inches = 12192000 x 6858000 EMU):
     title_bar   : top 0.9"         title text baseline
@@ -128,11 +125,11 @@ _MCKINSEY_BLUE = Theme(
 )
 
 _BCG_GREEN = Theme(
-    description="Consulting style, green accent",
-    category="consulting",
+    description="Green cover, gold accents",
+    category="nse",
     best_for="Strategy and sustainability",
     name="bcg_green",
-    label="BCG Green",
+    label="NSE Green",
     bg_color="#FFFFFF",
     title_color="#004B3B",           # BCG forest
     subtitle_color="#009A44",
@@ -149,11 +146,11 @@ _BCG_GREEN = Theme(
 )
 
 _BAIN_RED = Theme(
-    description="Editorial, red accent",
-    category="consulting",
-    best_for="High-impact pitches",
+    description="Black cover, bold red accents",
+    category="nse",
+    best_for="High-impact proposals",
     name="bain_red",
-    label="Bain Red",
+    label="NSE Red",
     bg_color="#FFFFFF",
     title_color="#1A1A1A",
     subtitle_color="#CC0000",        # Bain red
@@ -191,11 +188,11 @@ _CORPORATE_NEUTRAL = Theme(
 )
 
 _LIGHT_NEUTRAL = Theme(
-    description="Soft grey, low-contrast and calm",
-    category="general",
-    best_for="Reading decks and handouts",
+    description="Slate cover, soft grey slides",
+    category="nse",
+    best_for="Handouts and reading decks",
     name="light_neutral",
-    label="Light Neutral",
+    label="NSE Grey",
     bg_color="#F5F6F8",
     title_color="#374151",
     subtitle_color="#64748B",
@@ -212,11 +209,11 @@ _LIGHT_NEUTRAL = Theme(
 )
 
 _DARK_NEUTRAL = Theme(
-    description="Charcoal background, sky-blue accents",
-    category="dark",
-    best_for="Screen presentations in dim rooms",
+    description="Dark slides, sky-blue accents",
+    category="nse",
+    best_for="Presenting on screen",
     name="dark_neutral",
-    label="Dark Neutral",
+    label="NSE Dark",
     bg_color="#111827",
     title_color="#F9FAFB",
     subtitle_color="#38BDF8",
@@ -262,9 +259,9 @@ _STARTUP_DARK = Theme(
 # NSE Blue Theme - Based on NSE_AIML_Policy_SCOT_Approval_6862.pptx
 # Uses NSE's signature blue color scheme with professional consulting styling
 _NSE_BLUE = Theme(
-    description="Clean formal blue",
+    description="Navy cover, clean blue accents",
     category="nse",
-    best_for="Circulars and reports",
+    best_for="Circulars and formal reports",
     name="nse_blue",
     label="NSE Blue",
     bg_color="#FFFFFF",
@@ -327,7 +324,7 @@ _NSE_PROFESSIONAL = Theme(
     title_bold=True,
 )
 _NSE_CORPORATE = Theme(
-    description="NSE brand look. Navy titles, orange accent.",
+    description="Navy cover, orange and red accents",
     category="nse",
     best_for="Internal and regulatory decks",
     name="nse_corporate",
@@ -357,7 +354,7 @@ _NSE_CORPORATE = Theme(
 # NSE Indigo — palette + type system shared by the NSE reference decks
 # (NSE AI Program, Technology ADM-HOD, Advisory Partner Evaluation).
 _NSE_INDIGO = Theme(
-    description="NSE reference design: indigo headings, orange kicker",
+    description="Purple cover, teal and orange accents",
     category="nse",
     best_for="Leadership and program reviews",
     name="nse_indigo",
@@ -400,6 +397,22 @@ _THEMES: Dict[str, Theme] = {
 }
 
 DEFAULT_THEME = "nse_corporate"
+
+# Themes offered in the picker. Keep in sync with FALLBACK_TEMPLATES in the
+# frontend (lib/ppt-templates.ts). Ids are stored in saved decks: relabel, don't rename.
+SELECTABLE_THEMES: Tuple[str, ...] = (
+    "nse_corporate", "nse_blue", "nse_indigo", "bcg_green", "bain_red",
+    "light_neutral", "dark_neutral",
+)
+
+# Near-duplicate theme -> the selectable theme it resembles.
+_RETIRED_THEMES: Dict[str, str] = {
+    "mckinsey_blue": "nse_blue",
+    "corporate_neutral": "nse_blue",
+    "nse_dark_blue": "nse_blue",
+    "nse_professional": "bain_red",
+    "startup_dark": "dark_neutral",
+}
 #DEFAULT_THEME = "nse_blue"
 
 
@@ -413,6 +426,22 @@ def get_theme(name: str) -> Theme:
 
 def all_theme_names() -> Tuple[str, ...]:
     return tuple(_THEMES.keys())
+
+
+def canonical_theme(name: str) -> str:
+    """Map a retired theme id to its selectable replacement; other names pass through."""
+    return _RETIRED_THEMES.get(name, name)
+
+
+def find_theme(name: str) -> str:
+    """Selectable theme id for an id or display label ("NSE Green"); "" when unknown."""
+    key = (name or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if key in _THEMES:
+        return canonical_theme(key)
+    for theme_id in SELECTABLE_THEMES:
+        if _THEMES[theme_id].label.lower().replace(" ", "_") == key:
+            return theme_id
+    return ""
 
 
 def theme_label(name: str) -> str:

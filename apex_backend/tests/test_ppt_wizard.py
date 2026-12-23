@@ -120,6 +120,17 @@ class TestPptPipelineGrounding(unittest.TestCase):
             self.assertEqual(result.get("confidence"), 0.0)
             self.assertIn("No source documents were attached", result.get("report", ""))
 
+    def test_text_upload_and_pasted_text_are_ingested(self):
+        """.txt uploads (and the wizard's pasted-text file) are stored as CodeFile.content."""
+        from apex_backend.libs.tools.store import FileStore
+        from apex_backend.libs.apex_ppt.context import ingest_all
+
+        store = FileStore()
+        store.add_file("presentation-source.txt", b"Q3 revenue grew 12% to Rs 4,200 crore.")
+        chunks = ingest_all(store)
+        self.assertTrue(chunks)
+        self.assertIn("Q3 revenue grew 12%", chunks[0].text)
+
     def test_explicit_template_wins_over_intent_and_plan(self):
         mock_store = MagicMock()
         opts = PptOptions(template="startup_dark", source_mode="none", force_new=True)
@@ -216,7 +227,7 @@ class TestPptTemplatesEndpoint(unittest.TestCase):
             res = self.client.get("/ppt/templates")
             self.assertEqual(res.status_code, 401)
 
-    def test_templates_returns_9_items_default_first(self):
+    def test_templates_returns_7_items_default_first(self):
         jwt_token = make_test_jwt()
         res = self.client.get(
             "/ppt/templates",
@@ -227,7 +238,7 @@ class TestPptTemplatesEndpoint(unittest.TestCase):
         self.assertEqual(data.get("version"), 1)
         self.assertEqual(data.get("default"), DEFAULT_THEME)
         templates = data.get("templates", [])
-        self.assertEqual(len(templates), 9)
+        self.assertEqual(len(templates), 7)
         self.assertEqual(templates[0]["id"], DEFAULT_THEME)
         self.assertTrue(templates[0]["is_default"])
 
