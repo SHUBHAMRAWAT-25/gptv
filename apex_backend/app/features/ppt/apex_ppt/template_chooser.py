@@ -5,14 +5,14 @@ from .themes import all_theme_names
 # Order matters: first match wins. Edit freely later.
 _RULES = (
     (r"\b(mom|minutes of meeting|meeting|review|status|weekly|monthly|standup|sync)\b", "nse_corporate", "meeting review"),
-    (r"\b(board|leadership|exec|cxo|director|governance|committee)\b",                  "nse_dark_blue", "board and leadership"),
+    (r"\b(board|leadership|exec|cxo|director|governance|committee)\b",                  "nse_indigo", "board and leadership"),
     (r"\b(regulat|sebi|rbi|circular|compliance|audit|surveillance|clearing|inspection)\b", "nse_blue",     "regulatory and compliance"),
-    (r"\b(strategy|proposal|roadmap|business case|plan|initiative)\b",                  "nse_professional", "strategy and proposals"),
-    (r"\b(mckinsey|consulting)\b",                                                       "mckinsey_blue", "consulting style"),
+    (r"\b(strategy|proposal|roadmap|business case|plan|initiative)\b",                  "bcg_green", "strategy and proposals"),
+    (r"\b(mckinsey|consulting)\b",                                                       "nse_blue", "consulting style"),
     (r"\b(bcg)\b",                                                                       "bcg_green", "consulting style"),
     (r"\b(bain)\b",                                                                      "bain_red", "editorial style"),
-    (r"\b(pitch|demo day|startup|launch)\b",                                             "startup_dark", "pitch style"),
-    (r"\b(training|onboarding|overview|introduction|basics)\b",                          "corporate_neutral", "general audience"),
+    (r"\b(pitch|demo day|startup|launch)\b",                                             "dark_neutral", "pitch style"),
+    (r"\b(training|onboarding|overview|introduction|basics)\b",                          "nse_blue", "general audience"),
 )
 
 def choose_template(text: str):

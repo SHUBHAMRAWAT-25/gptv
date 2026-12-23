@@ -33,7 +33,7 @@ from .context import AssembledContext
 from .planner import NarrativePlan
 from .schemas import LAYOUT_SPECS, validate_slide
 from .state import DeckState, clone_deck
-from .themes import DEFAULT_THEME, all_theme_names
+from .themes import DEFAULT_THEME, find_theme, theme_label
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +65,14 @@ def _try_regex_slide_op(user_message: str, n_slides: int) -> Optional[Dict[str, 
 
     def _in_range(idx: int) -> bool:
         return 1 <= idx <= n_slides
+
+    # The whole message is a theme change (also what the theme picker sends).
+    m = re.fullmatch(
+        r"(?:please\s+)?(?:change|switch|set|update)\s+(?:the\s+)?(?:deck\s+)?theme\s+to\s+(.+?)[.!]?",
+        low,
+    )
+    if m and find_theme(m.group(1)):
+        return {"op": "change_theme", "new_theme": find_theme(m.group(1))}
 
     # replace | change | update: "4th slide" or "slide 4"
     m = re.search(
@@ -351,10 +359,7 @@ def add_speaker_notes_to_all(deck: DeckState) -> DeckState:
 
 def change_theme(deck: DeckState, new_theme: str) -> DeckState:
     new_deck = clone_deck(deck)
-    if new_theme in all_theme_names():
-        new_deck.theme = new_theme
-    else:
-        new_deck.theme = DEFAULT_THEME
+    new_deck.theme = find_theme(new_theme) or DEFAULT_THEME
     return new_deck
 
 
@@ -441,7 +446,7 @@ def apply_operation(
 
     if op == "change_theme":
         new_deck = change_theme(deck, str(operation.get("new_theme") or ""))
-        return new_deck, f"changed theme to {new_deck.theme}"
+        return new_deck, f"changed theme to {theme_label(new_deck.theme)}"
 
     if op == "add_footer":
         new_deck = add_footer(deck, str(operation.get("footer_text") or ""))

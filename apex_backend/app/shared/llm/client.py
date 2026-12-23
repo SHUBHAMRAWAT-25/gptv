@@ -110,6 +110,9 @@ def _no_thinking_options(api_url: str) -> Dict[str, Any]:
     Ollama /v1 uses reasoning_effort, unlike vLLM's template option.
     Scope the Ollama field to its endpoint so a separate VLM is unaffected.
     """
+    # Groq rejects unknown fields: chat_template_kwargs makes every call fail with HTTP 400.
+    if "groq.com" in (api_url or "").lower():
+        return {}
     options: Dict[str, Any] = {"chat_template_kwargs": {"enable_thinking": False}}
     provider = os.environ.get("LLM_PROVIDER", "").strip().lower()
     is_ollama = provider == "ollama" and api_url == API_URL

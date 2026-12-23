@@ -222,9 +222,14 @@ def _ingest_email(store) -> List[Chunk]:
 def _ingest_code(store) -> List[Chunk]:
     chunks: List[Chunk] = []
     for name, cf in (getattr(store, "code_files", {}) or {}).items():
-        t = getattr(cf, "text", "") or ""
-        if t.strip():
-            chunks.extend(chunk_text(t[:PER_SOURCE_CAP_CHARS], source=name, kind="code"))
+        # FileStore.CodeFile keeps its text in ``content``; this also covers
+        # .txt/.md/.json uploads and the wizard's pasted-text file.
+        t = getattr(cf, "content", "") or getattr(cf, "text", "") or ""
+        if not isinstance(t, str) or not t.strip():
+            continue
+        lang = (getattr(cf, "language", "") or "").lower()
+        kind = "text" if lang in ("text", "markdown", "") else "code"
+        chunks.extend(chunk_text(t[:PER_SOURCE_CAP_CHARS * 2], source=name, kind=kind))
     return chunks
 
 

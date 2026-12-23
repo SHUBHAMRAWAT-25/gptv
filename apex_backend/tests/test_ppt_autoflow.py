@@ -32,7 +32,7 @@ def test_choose_template():
     assert reason == "meeting review"
 
     theme_board, reason_board = choose_template("Executive deck for the board of directors")
-    assert theme_board == "nse_dark_blue"
+    assert theme_board == "nse_indigo"
     assert reason_board == "board and leadership"
 
     theme_gib, reason_gib = choose_template("xyz random string 123")

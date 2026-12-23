@@ -46,8 +46,12 @@ import { useToast } from "@/hooks/use-toast";
 
 import { useElementCssVar } from "@/hooks/use-element-css-var";
 
-import { PptWizardResult } from "@/features/presentation/types";
-import { PresentationWizard } from "@/features/presentation/PresentationWizard";
+import { PptWizardOptions } from "@/features/presentation/types";
+import type { PptLayoutBias } from "@/lib/ppt-design-options";
+import { ThemePicker } from "@/features/presentation/ThemePicker";
+import { usePptTemplates } from "@/hooks/use-ppt-templates";
+import { FALLBACK_TEMPLATES } from "@/lib/ppt-templates";
+import { getLastUsedTemplate, setLastUsedTemplate } from "@/lib/ppt-wizard-storage";
 
 import { getConfig } from "@/lib/config";
 
@@ -107,14 +111,26 @@ export function WelcomeScreen({ chatId, threadNavEpoch = 0, onChatChange, onScro
     setTimeout(() => setSuggestedPromptText(text), 0);
   }, []);
   const [chatTitle, setChatTitle] = useState<string | undefined>(undefined);
-  // Presentation Wizard (PPT Generation): a new deck request is held here while the
-  // user picks the template, layout style, background and source.
-  const [pendingPptRequest, setPendingPptRequest] = useState<{
-    content: string;
-    files: File[];
-    sessionId?: string;
-    hint?: string | null;
-  } | null>(null);
+  // Presentation theme, picked next to the Presentation bubble. "auto" = let APEX decide.
+  const { data: pptTemplates = FALLBACK_TEMPLATES } = usePptTemplates(selectedMode === "presentation");
+  const [pptThemeId, setPptThemeId] = useState("auto");
+  const [pptLayoutBias, setPptLayoutBias] = useState<PptLayoutBias>("auto");
+  // Falls back to "auto" when the remembered theme is no longer offered.
+  const pptTheme = pptTemplates.find((t) => t.id === pptThemeId);
+  // Theme of the open deck, read from the "Template:" / "Theme:" line of its latest reply.
+  const deckReply = messages.findLast((m) => m.artifacts?.some((a) => a.type === "ppt"));
+  const deckThemeLabel = deckReply?.content.match(/\b(?:Template|Theme):\s*`?(NSE \w+)/)?.[1];
+  const deckTheme = pptTemplates.find((t) => t.label === deckThemeLabel);
+
+  useEffect(() => {
+    const lastUsed = getLastUsedTemplate();
+    if (lastUsed) queueMicrotask(() => setPptThemeId(lastUsed));
+  }, []);
+
+  const handlePptThemeChange = (id: string) => {
+    setPptThemeId(id);
+    setLastUsedTemplate(id);
+  };
 
   const [detailedAnswer, setDetailedAnswer] = useState(false);
 
@@ -592,28 +608,25 @@ export function WelcomeScreen({ chatId, threadNavEpoch = 0, onChatChange, onScro
 
   }, [messages, currentChatId, isLoading, conversationSessionId, isTemporaryChatEnabled]);
 
-  /** Composer send: in Presentation mode a NEW deck goes through the wizard first. */
+  /**
+   * Composer send. In Presentation mode a NEW deck is generated straight away with the
+   * theme (and layout style) picked next to the Presentation bubble. Files attached in the
+   * composer ground the deck; with none, APEX builds it from the prompt.
+   */
   const handleComposerSend = (content: string, files?: File[], sessionId?: string, hint?: string | null) => {
     const sid = sessionId || conversationSessionId;
     if (selectedMode === "presentation" && pptWizardEnabled && !hasActiveDeck && !isLoading) {
-      setPendingPptRequest({ content, files: files ?? [], sessionId: sid, hint });
+      const pptOptions: PptWizardOptions = {
+        template: pptTheme?.id ?? "auto",
+        sourceMode: files && files.length > 0 ? "documents" : "none",
+        forceNew: true,
+        layoutBias: pptLayoutBias,
+        bgStyle: "auto",
+      };
+      handleSendMessage(content, files, sid, hint, undefined, pptOptions);
       return;
     }
     handleSendMessage(content, files, sid, hint);
-  };
-
-  const handlePptWizardConfirm = (result: PptWizardResult) => {
-    const pending = pendingPptRequest;
-    setPendingPptRequest(null);
-    if (!pending) return;
-    handleSendMessage(pending.content, result.files, pending.sessionId, pending.hint, undefined, result.options);
-  };
-
-  const handlePptWizardCancel = () => {
-    const pending = pendingPptRequest;
-    setPendingPptRequest(null);
-    // Give the typed prompt back so nothing is lost.
-    if (pending?.content) setSuggestedPrompt(pending.content);
   };
 
   const handleSendMessage = makeHandleSendMessage({ setSuggestedPromptText, toast, isSendingMessageRef, currentChatId, isTemporaryChatEnabled, setCurrentChatId, messages, setMessages, setIsLoading, threadNavEpochRef, selectedMode, detailedAnswer });
@@ -926,6 +939,24 @@ export function WelcomeScreen({ chatId, threadNavEpoch = 0, onChatChange, onScro
             </div>
           </div>
         )}
+        {/* New deck: the pick is used at generation. Open deck: it is sent as a theme change. */}
+        {selectedMode === "presentation" && pptWizardEnabled && (
+          <div className="mx-1 flex min-w-0">
+            <ThemePicker
+              templates={pptTemplates}
+              value={(hasActiveDeck ? deckTheme : pptTheme)?.id ?? "auto"}
+              onChange={handlePptThemeChange}
+              layoutBias={pptLayoutBias}
+              onLayoutBiasChange={setPptLayoutBias}
+              onApplyToDeck={
+                hasActiveDeck
+                  ? (t) => handleSendMessage(`Change theme to ${t.label}`, undefined, conversationSessionId ?? undefined, null)
+                  : undefined
+              }
+              applyDisabled={isLoading}
+            />
+          </div>
+        )}
         {renderGridToggle()}
       </div>
     </TooltipProvider>
@@ -1046,16 +1077,6 @@ export function WelcomeScreen({ chatId, threadNavEpoch = 0, onChatChange, onScro
           setSuggestedPrompt(prompt);
         }}
       />
-      {pptWizardEnabled && (
-        <PresentationWizard
-          open={pendingPptRequest !== null}
-          onOpenChange={() => { /* closing is handled by onCancel / onConfirm */ }}
-          initialFiles={pendingPptRequest?.files}
-          prompt={pendingPptRequest?.content ?? ""}
-          onConfirm={handlePptWizardConfirm}
-          onCancel={handlePptWizardCancel}
-        />
-      )}
 
       {hasMessages ? (
 

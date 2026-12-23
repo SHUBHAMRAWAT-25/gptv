@@ -8,6 +8,8 @@ interface TemplateCarouselProps {
   templates: PptTemplate[];
   selectedId: string;
   onSelect: (id: string) => void;
+  /** Offer "Let APEX decide" as the first card. */
+  includeAuto?: boolean;
 }
 
 const AUTO_TEMPLATE: PptTemplate = {
@@ -35,8 +37,12 @@ export const TemplateCarousel: React.FC<TemplateCarouselProps> = ({
   templates,
   selectedId,
   onSelect,
+  includeAuto = true,
 }) => {
-  const allItems = useMemo(() => [AUTO_TEMPLATE, ...templates], [templates]);
+  const allItems = useMemo(
+    () => (includeAuto ? [AUTO_TEMPLATE, ...templates] : templates),
+    [includeAuto, templates]
+  );
   const itemsPerPage = 3;
   const totalPages = Math.ceil(allItems.length / itemsPerPage);
 

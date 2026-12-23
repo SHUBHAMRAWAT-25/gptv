@@ -49,7 +49,7 @@ from .state import (
     clone_deck,
     get_or_create_session,
 )
-from .themes import DEFAULT_THEME, all_theme_names, get_theme
+from .themes import DEFAULT_THEME, all_theme_names, canonical_theme, get_theme
 
 logger = logging.getLogger(__name__)
 
@@ -315,7 +315,8 @@ def run_pipeline(
             total_chars=0, full_text_preview="",
         )
 
-    if source_mode == "documents" and context.total_chars < 200:
+    # Any readable text counts: a short pasted outline is still a valid source.
+    if source_mode == "documents" and context.total_chars < 20:
         return _error_result("No source documents were attached or they contained no readable text. Upload files or choose 'No data'.")
 
     if force_new:
@@ -518,7 +519,7 @@ def _handle_generate_new(
             s["index"] = i
 
     auto_theme, auto_reason = choose_template(user_query)
-    theme = intent.requested_theme or auto_theme or plan.theme_suggestion or DEFAULT_THEME
+    theme = canonical_theme(intent.requested_theme or auto_theme or plan.theme_suggestion or DEFAULT_THEME)
     if opt_theme and opt_theme != "auto" and opt_theme in all_theme_names():
         theme = opt_theme
         auto_reason = ""
@@ -1123,7 +1124,7 @@ def _suggest_followups(deck: DeckState) -> List[str]:
     return [
         f"Convert slide {max(1, len(deck.slides)//2)} in the deck to a SWOT matrix",
         "Add a competitor analysis slide at the end of the deck",
-        "Change the deck theme to bcg_green and tighten bullet copy",
+        "Change the deck theme to NSE Green and tighten bullet copy",
     ]
 
 
