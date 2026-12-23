@@ -5,6 +5,7 @@ from __future__ import annotations
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from fastapi import FastAPI
@@ -95,3 +96,22 @@ def test_nse_proxy_needs_host_and_port(monkeypatch):
     assert get_knowledge_base_settings().nse_proxy_url == ""
     monkeypatch.setenv("NSE_PROXY_PORT", "8080")
     assert get_knowledge_base_settings().nse_proxy_url == "http://proxy.test:8080"
+
+
+@pytest.mark.parametrize(
+    "flag, hint, allowed",
+    [
+        ("true", "knowledge base", False),
+        ("false", "knowledge base", True),
+        ("true", None, True),
+        ("true", "deep research", True),
+    ],
+)
+def test_no_earlier_conversation_offer_in_knowledge_base(monkeypatch, flag, hint, allowed):
+    """The Knowledge Base goes straight to its search; other chats may still be asked."""
+    from apex_backend.chat import agent_thread
+
+    monkeypatch.setenv("KNOWLEDGE_BASE_ENABLED", flag)
+    monkeypatch.setattr(agent_thread, "_explicit_files_in_request", lambda _i: [])
+    instruction = SimpleNamespace(hint=hint, ppt_options=None)
+    assert agent_thread._past_context_offer_allowed(instruction) is allowed

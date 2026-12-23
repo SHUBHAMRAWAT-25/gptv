@@ -108,8 +108,11 @@ def _ask_about_past_context(question: str, user_text: str, instruction: ChatInst
 
 
 def _past_context_offer_allowed(instruction: ChatInstruction) -> bool:
-    """Plain chat messages only: not with files, the deck wizard or an image summary."""
+    """Plain chat messages only: not with files, the deck wizard, an image summary
+    or the Knowledge Base (it answers from the circulars only)."""
     if _explicit_files_in_request(instruction) or getattr(instruction, "ppt_options", None):
+        return False
+    if wants_knowledge_base(instruction.hint):
         return False
     return (instruction.hint or "").strip().lower() != "image summary"
 
