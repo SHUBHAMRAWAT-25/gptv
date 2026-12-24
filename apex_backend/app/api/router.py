@@ -115,3 +115,12 @@ def include_routers(app: FastAPI) -> None:
             logger.info("Knowledge Base feature enabled and routes registered")
     except Exception as exc:
         logger.warning("Knowledge Base routes not registered: %s", exc)
+
+    # Image Studio sign-in (feature-flagged: IMAGE_GEN_SSO_ENABLED, default off)
+    try:
+        from app.features.image_studio_sso import mount as mount_image_studio_sso
+
+        if mount_image_studio_sso(app):
+            logger.info("Image Studio sign-in enabled and routes registered")
+    except Exception as exc:
+        logger.warning("Image Studio sign-in routes not registered: %s", exc)

@@ -7,14 +7,14 @@ import os
 from dotenv import load_dotenv
 from pathlib import Path
 
-# Load environment variables from llm.env file if it exists
-# This follows the same pattern as db_config.py
-# Look in parent directory first, then current directory
-env_path = Path(__file__).parent.parent / "llm.env"
-if not env_path.exists():
-    env_path = Path(__file__).parent / "llm.env"
-if env_path.exists():
-    load_dotenv(dotenv_path=env_path)
+# Load llm.env using the same lookup as db_config.py: REPORT_ENV_FILE first,
+# then llm.env in this folder, the CWD, or up to 4 parent folders (this finds
+# apex_backend/llm.env). Real environment variables are never overridden.
+from db_config import _find_env_file
+
+_env_file = _find_env_file()
+if _env_file:
+    load_dotenv(dotenv_path=_env_file, override=False)
 
 # =============================================================================
 # EMAIL CONFIGURATION - ALL FROM ENVIRONMENT VARIABLES
@@ -41,10 +41,8 @@ APP_CONFIG = {
 }
 def _llm_env_path():
    """Return the llm.env path used by the mailer, or None if it is missing."""
-   env_path = Path(__file__).parent.parent / "llm.env"
-   if not env_path.exists():
-       env_path = Path(__file__).parent / "llm.env"
-   return env_path if env_path.exists() else None
+   found = _find_env_file()
+   return Path(found) if found else None
 def read_total_registered_users():
    """Read TOTAL_REGISTERED_USERS from llm.env on every call.
    The file is parsed directly so a change in llm.env is used on the next

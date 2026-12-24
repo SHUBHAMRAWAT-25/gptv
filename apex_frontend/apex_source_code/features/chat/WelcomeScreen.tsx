@@ -60,6 +60,7 @@ import { makeHandleCheck } from "@/features/chat/welcome-screen/dual-llm-check";
 import { makeHandleSendMessage, makeHandleRegenerate } from "@/features/chat/welcome-screen/send-message";
 import { makeHandleSummaryGenerate } from "@/features/chat/welcome-screen/summary-generate";
 import { makeHandleEditMessage } from "@/features/chat/welcome-screen/edit-message";
+import { fetchImageStudioLaunchUrl, isImageStudioSsoOn } from "@/features/image-studio-sso/launch";
 import { BUBBLE_COLORS, getModeLabel, getModeIcon, getGridIcon, FEATURE_LIST as BASE_FEATURE_LIST, KNOWLEDGE_BASE_FEATURE, PINNED_MODES, MODE_SAMPLE_PROMPTS, SUGGESTED_PROMPTS } from "@/features/chat/welcome-screen/modes";
 
 interface WelcomeScreenProps {
@@ -192,6 +193,8 @@ export function WelcomeScreen({ chatId, threadNavEpoch = 0, onChatChange, onScro
   const imageGenUrlRef = useRef<string | null>(null);
   // True once the backend has answered, so "no link set" is known rather than "not loaded yet".
   const imageGenCheckedRef = useRef(false);
+  // True when the backend offers a one-time Image Studio sign-in link (IMAGE_GEN_SSO_ENABLED).
+  const imageStudioSsoRef = useRef(false);
   const loadImageGenUrl = useCallback(async (): Promise<string | null> => {
     try {
       const token = await getJWTToken().catch(() => null);
@@ -203,6 +206,7 @@ export function WelcomeScreen({ chatId, threadNavEpoch = 0, onChatChange, onScro
       const data = (await res.json()) as { redirect_url?: unknown };
       const url = typeof data.redirect_url === "string" ? data.redirect_url : "";
       imageGenUrlRef.current = /^https?:\/\//i.test(url) ? url : null;
+      imageStudioSsoRef.current = isImageStudioSsoOn(data);
       imageGenCheckedRef.current = true;
     } catch {
       /* not loaded: retried on click */
@@ -229,20 +233,31 @@ export function WelcomeScreen({ chatId, threadNavEpoch = 0, onChatChange, onScro
           },
     );
   };
+  // The link to open: a fresh Image Studio sign-in link when the backend offers one,
+  // otherwise IMAGE_GEN_REDIRECT_URL.
+  const resolveImageGenLink = async (): Promise<string | null> => {
+    if (!imageGenCheckedRef.current) await loadImageGenUrl();
+    if (imageStudioSsoRef.current) {
+      const token = await getJWTToken().catch(() => null);
+      const signInLink = await fetchImageStudioLaunchUrl(token);
+      if (signInLink) return signInLink;
+    }
+    return imageGenUrlRef.current;
+  };
   const openImageGeneration = () => {
     const url = imageGenUrlRef.current;
-    if (url) {
+    if (url && !imageStudioSsoRef.current) {
       window.open(url, "_blank", "noopener,noreferrer");
       return;
     }
-    if (imageGenCheckedRef.current) {
+    if (imageGenCheckedRef.current && !url && !imageStudioSsoRef.current) {
       notifyNoImageGenLink();
       return;
     }
-    // Link not known yet: open the tab inside the click (pop-up blockers allow it),
-    // then point it at the link, or close it if no link is configured.
+    // Link not known yet, or a sign-in link must be fetched: open the tab inside the click
+    // (pop-up blockers allow it), then point it at the link, or close it if there is none.
     const tab = window.open("about:blank", "_blank");
-    void loadImageGenUrl().then((link) => {
+    void resolveImageGenLink().then((link) => {
       if (link && tab) {
         tab.opener = null;
         tab.location.href = link;

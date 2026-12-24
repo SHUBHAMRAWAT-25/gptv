@@ -54,6 +54,8 @@ python-multipart>=0.0.9
 
 # Authentication
 python-jose[cryptography]>=3.3.0
+# Image Studio sign-in links (IMAGE_GEN_SSO_ENABLED)
+itsdangerous>=2.2,<3
 ldap3>=2.9.0
 
 # Machine learning

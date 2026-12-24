@@ -98,7 +98,7 @@ Event tuples on the proxy: `("answer"|"delta"|"research_phase"|..., payload)`; `
 | `libs/paths.py` | Resolve `resources/`, `pptx_templates/`, repo root. |
 | `services/orchestrators/` | `ppt.py` (bridge to libs/apex_ppt + legacy helpers), `mom.py` (meeting minutes), `research.py` (deep research). |
 | `services/email/`, `services/diff_service.py` | Email via splitter API; text diff. |
-| `features/` | **Self-contained, flag-gated features (the pattern to copy — see §5).** `pdf_summarizer/` (`PDF_SUMMARIZER_ENABLED`, external service), `ppt_creator/` (`PPT_CREATOR_ENABLED`, governance-deck generator with own router/jobs/planner), `knowledge_base/` (`KNOWLEDGE_BASE_ENABLED`, NSE circulars RAG on Qdrant — see below). |
+| `features/` | **Self-contained, flag-gated features (the pattern to copy — see §5).** `pdf_summarizer/` (`PDF_SUMMARIZER_ENABLED`, external service), `ppt_creator/` (`PPT_CREATOR_ENABLED`, governance-deck generator with own router/jobs/planner), `knowledge_base/` (`KNOWLEDGE_BASE_ENABLED`, NSE circulars RAG on Qdrant — see below), `image_studio_sso/` (`IMAGE_GEN_SSO_ENABLED`, sign-in link to the Image Studio — see below). |
 | `episodic_memory/` | Long-term memory: user profile summary, conversation summaries, past-turn search. Redis (hot) + Oracle (durable, retry queue) + Qdrant (vectors) + embeddings service. `config.py` = many `*_ENABLED` flags; `memory_manager.py` lifecycle; `api_routes.py` → `/memory/*`. Degrades gracefully if services are down. |
 | `mcp/` | `mcp_server.py` (in-process NSE FastMCP server, `scrapper/bod.py`), `mcp_client.py`, `remote.py` (user-added MCP servers, SSRF guard `APEX_MCP_ALLOWED_NETWORKS`), `registry.py` (per-user connectors JSON). |
 | `infrastructure/redis_store.py` | Conversations, session history, chat result, chat stream lists, in-flight dedupe, temporary-chat mode, dynamic TTLs. Retry + circuit breaker. |
@@ -138,6 +138,28 @@ First run = last `KNOWLEDGE_BASE_INITIAL_DAYS` (7); later runs resume from the l
 Daily schedule example: `apex_backend/scripts/knowledge_base/kb-sync.{service,timer}`; env keys: `scripts/knowledge_base/knowledge_base_env.example`.
 Text limits come from `app/shared/parsers/file_parsers.py` (`MAX_TOTAL_CHARS` 80k per file, 100 rows per sheet).
 
+### Image Studio sign-in — `apex_backend/app/features/image_studio_sso/` (`IMAGE_GEN_SSO_ENABLED`, default off)
+Lets the **Image generation** bubble open the separate NSE Image Studio already signed in, skipping its login page.
+APEX makes a signed one-time token (itsdangerous, salt `apex-image-studio-handoff`, good for 60 s); the Studio's
+`GET /api/auth/apex-handoff?t=` checks it and signs in the shared account set in the **Studio's** env
+(`STUDIO_AUTO_LOGIN_USERNAME`/`_PASSWORD`). APEX never holds that password.
+Keys (same values on every APEX server): `IMAGE_GEN_SSO_SECRET` (≥ 32 chars, equal to the Studio's
+`STUDIO_APEX_HANDOFF_SECRET`), optional `IMAGE_GEN_SSO_URL` (default: origin of `IMAGE_GEN_REDIRECT_URL` + `/api/auth/apex-handoff`).
+Values are read live from the env files like `IMAGE_GEN_REDIRECT_URL` (`image_generation/api.py::live_env_value`); the route is mounted at start-up only when the flag is on.
+
+| Path | Role |
+|---|---|
+| `config.py` | settings read at call time; `sso_ready()` = route mounted and settings complete |
+| `__init__.py` | `mount(app)` — the guarded entry point `app/api/router.py` calls |
+| `router.py` | `POST /image-generation/launch` → `{url}` (both prefixes). Always needs a valid APEX JWT, even with `APEX_JWT_AUTH_ENABLED` off; 404 when not configured; `Cache-Control: no-store`; logs nothing |
+| `handoff_token.py` | `make_token` / `launch_url` (imports itsdangerous lazily) |
+
+`GET /image-generation/status` gains `"sso": bool`. Tests: `apex_backend/tests/test_image_studio_sso.py`.
+Frontend: `app/api/image-generation/launch/route.ts` (JWT proxy, `no-store`) and `features/image-studio-sso/launch.ts`.
+`WelcomeScreen.tsx::openImageGeneration` opens a blank tab inside the click, asks for the link, and falls back to
+`IMAGE_GEN_REDIRECT_URL` when no link comes back. With `"sso": false` the bubble behaves exactly as before.
+Locally the backend's `APEX_JWT_SECRET` must equal the frontend's `JWT_SECRET`: this route checks the JWT even with auth off.
+
 ### External dependencies (all configured in `llm.env`)
 LLM (OpenAI-compatible: on-prem vLLM/Qwen, Ollama, Groq) · VLM · Redis (required for chat — `/chat` returns 503 without it) ·
 Oracle (audit, feedback, memory, marketplace, IDAM) · Qdrant + embeddings service (memory, knowledge base) · reranker (knowledge base) · nseindia.com (knowledge base sync only) · OCR service · PDF summarizer service ·
@@ -156,7 +178,7 @@ Helpdesk QA service · email splitter API · image-gen provider.
 | `components/ChatMessage.tsx`, `ChatArea.tsx` | Message rendering, artifacts, follow-ups. |
 | `components/Header.tsx`, `Sidebar.tsx` | Feature menu (IDAM-gated), conversation list. |
 | `components/KnowledgeBase/useKnowledgeBaseStatus.ts` + `app/api/knowledge-base/status/route.ts` | Knowledge Base bubble visibility (backend flag; hidden on 404/error). |
-| `components/PresentationWizard/`, `MCPConnectorModal.tsx`, `ImageGenerationModal.tsx`, `DocumentParser/`, `RegulatoryDocument/` | Feature UIs. `components/ui/` = shadcn primitives. |
+| `features/presentation/` (Presentation: `ThemePicker` + `LayoutStyleSelect` next to the bubble pick the theme and layout for a new deck or change an open deck's theme; `PresentationWizard`, `TemplateCarousel`), `MCPConnectorModal.tsx`, `ImageGenerationModal.tsx`, `DocumentParser/`, `RegulatoryDocument/` | Feature UIs. `components/ui/` = shadcn primitives. |
 | `lib/api-client.ts` | Client calls to the Next API routes (chat send, stream, conversations…). |
 | `lib/chat-stream-handler.ts`, `chat-routing.ts`, `chat-types.ts`, `chat-storage.ts` | Stream parsing, mode/detailed normalisation, types, local storage. |
 | `lib/intent-prompts.ts` | Mirror of backend `intent_prompts.py`. |
@@ -233,6 +255,7 @@ and the app must behave exactly as before when it is off.
 | `SUMMARY_ENABLED`, `SUMMARY_HYBRID_ENABLED`, `CONVERSATION_SUMMARY_HYBRID_ENABLED`, `RAW_TURN_SEARCH_ENABLED`, `PAST_CONTEXT_OFFER_ENABLED`, `MEMORY_*_ENABLED`, `DEGRADATION_ENABLED` | mixed | memory sub-features (`episodic_memory/config.py`) |
 | `LLM_CIRCUIT_BREAKER_ENABLED` | – | LLM client breaker |
 | `IMAGE_GEN_STUB`, `IMAGE_GEN_REDIRECT_URL` | – | image gen stub / external link for the bubble |
+| `IMAGE_GEN_SSO_ENABLED` (+ `IMAGE_GEN_SSO_SECRET`, `IMAGE_GEN_SSO_URL`) | off | `POST /image-generation/launch`, `sso` in `/image-generation/status`: bubble opens the Image Studio signed in |
 | `TICKER_ORACLE_ENABLED`, `NSE_PPT_ENABLED`, `APEX_TTL_CONFIG_ENABLED` | – | ticker from Oracle, NSE PPT theme, dynamic TTLs |
 | `APEX_DEV_TRUST_BODY_USER_FOR_PROFILE` | off | dev-only: trust body user when auth off |
 | Frontend: `GRACEFUL_DEGRADATION_ENABLED`, `LDAP_LOGIN_BYPASS`, `NEXT_PUBLIC_AUTO_START_TOUR`, `NEXT_PUBLIC_AUTO_SHOW_FEEDBACK_POPUP` | – | UI behaviours |

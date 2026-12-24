@@ -47,12 +47,16 @@ def _env_file_value(path: str, key: str) -> str:
 
 
 def _redirect_url_raw() -> str:
-    """IMAGE_GEN_REDIRECT_URL, read fresh on every call so an edit needs no restart.
+    """IMAGE_GEN_REDIRECT_URL, read fresh on every call so an edit needs no restart."""
+    return live_env_value("IMAGE_GEN_REDIRECT_URL")
+
+
+def live_env_value(key: str) -> str:
+    """Value of ``key``, read fresh on every call so an edit needs no restart.
 
     Looked up in: APEX_ENV_FILE (if set), ``llm.env``, ``.env`` (both in the backend
     folder), then the process environment. The first non-empty value wins.
     """
-    key = "IMAGE_GEN_REDIRECT_URL"
     try:
         from app.shared.paths import repo_root
 
@@ -94,7 +98,18 @@ async def image_generation_status():
         "needs_api_key": needs_api_key(),
         "api_key_set": has_api_key(),
         "redirect_url": _redirect_url(),
+        "sso": _sso_ready(),
     }
+
+
+def _sso_ready() -> bool:
+    """True when the bubble should sign in to Image Studio via POST /image-generation/launch."""
+    try:
+        from app.features.image_studio_sso import sso_ready
+
+        return sso_ready()
+    except Exception:
+        return False
 
 
 @router.post("/image-generation/generate")
