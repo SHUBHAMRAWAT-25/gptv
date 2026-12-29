@@ -104,7 +104,7 @@ class TestPptPipelineGrounding(unittest.TestCase):
                                         options=opts,
                                     )
                                     mock_ingest.assert_not_called()
-                                    self.assertIn("Built from your prompt and general knowledge", result.get("report", ""))
+                                    self.assertIn("is ready (Theme: `NSE Corporate`)", result.get("report", ""))
 
     def test_source_mode_documents_empty_store_returns_error(self):
         mock_store = MagicMock()
