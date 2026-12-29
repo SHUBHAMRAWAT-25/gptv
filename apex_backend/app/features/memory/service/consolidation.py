@@ -133,6 +133,9 @@ class ConsolidationMixin:
                 "eligible for retry: %s", conversation_id, exc,
             )
             return
+        if await self._is_deleted_conversation(login_id, conversation_id):
+            await self.oracle_dal.mark_conversation_consolidated(conversation_id, last_turn_ts)
+            return
         existing = existing or {}
         previous_text = str(existing.get("summary") or "").strip()
         since_ms = int(existing.get("consolidated_through_ts_ms") or 0) if previous_text else 0
@@ -213,6 +216,8 @@ class ConsolidationMixin:
         if not summary:
             logger.warning("Empty conversation summary; leaving conversation=%s eligible for retry", conversation_id)
             return
+        if await self._is_deleted_conversation(login_id, conversation_id):
+            return  # deleted while the summary was being written
         data = {"topic": existing.get("topic")}
         source_turn_count = processed + (
             int(existing.get("source_turn_count") or 0) if previous_text else 0

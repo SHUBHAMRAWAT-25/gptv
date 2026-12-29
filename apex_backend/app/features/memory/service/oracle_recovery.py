@@ -45,6 +45,7 @@ class OracleRecoveryMixin:
             "profile_turn": self._retry_profile_update,
             "profile_facts": self._retry_profile_facts,
             "episodic_summary": self._retry_episodic_summary,
+            "forget_conversation": self._retry_forget_conversation,
         }
         done = failed = 0
         while not self._shutting_down:

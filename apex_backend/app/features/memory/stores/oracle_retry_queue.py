@@ -19,7 +19,8 @@ Redis-first writers; the consolidation sweep redoes its own work):
                       Oracle is back (never on a profile that was not read);
   "profile_facts"     extracted facts for the profile fallback, same rule;
   "episodic_summary"  the Oracle copy of a conversation summary
-                      (EM_MESSAGE_EMBEDDINGS, MEMORY_TYPE episodic_summary).
+                      (EM_MESSAGE_EMBEDDINGS, MEMORY_TYPE episodic_summary);
+  "forget_conversation"  the rows of a chat the user deleted (deletion.py).
 
 MemoryManager runs due entries every oracle_recovery_interval_s while Oracle
 is connected. A failed attempt is retried after retry_base_s, doubling up to

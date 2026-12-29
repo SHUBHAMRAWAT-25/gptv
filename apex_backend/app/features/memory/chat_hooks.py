@@ -47,7 +47,7 @@ from app.core.guardrail_blocks import (
     is_blocked,
 )
 from app.core import code_generation_policy as code_policy
-from app.features.memory.search import past_context
+from app.features.memory.search import conversation_consent, past_context
 
 from app.features.chat.agent.intent_prompts import intent_instruction_from_hint
 from app.core.logging.api_logger import log_image_summary, log_helpdesk_chatbot
@@ -266,6 +266,40 @@ def _past_context_reply_sync(
         except Exception as exc:
             logger.warning("[PAST_CONTEXT] could not load the agreed summaries: %s", exc)
     return turn
+
+
+# ── One consent per conversation (search/conversation_consent.py) ──
+# Used instead of _past_context_reply_sync / _past_context_offer_sync while
+# PAST_CONTEXT_CONVERSATION_CONSENT_ENABLED is on.
+
+
+def _conversation_consent_enabled() -> bool:
+    config = getattr(_get_memory_manager(), "config", None)
+    return bool(getattr(config, "past_context_conversation_consent_enabled", False))
+
+
+def _conversation_consent_services(
+    login_id: str, conversation_id: str, profile_access: bool, temporary_chat: bool
+) -> Optional[conversation_consent.Services]:
+    """None when earlier chats may not be used at all (same access rule as the profile)."""
+    setup = _past_context_setup(login_id, profile_access, temporary_chat)
+    if setup is None:
+        return None
+    mm, _store = setup
+    timeout = _memory_timeout(mm)
+    return conversation_consent.Services(
+        store=conversation_consent.ConversationConsentStore(
+            redis_store.get_redis, int(getattr(mm.config, "past_context_choice_ttl_s", 2592000))),
+        search=lambda queries, in_use=(): mm.run_coroutine_threadsafe(
+            mm.find_past_chats_by_meaning(login_id, queries, conversation_id, in_use), timeout=timeout),
+        load=lambda ids: mm.run_coroutine_threadsafe(
+            mm.load_conversation_summaries(login_id, ids), timeout=timeout) or [],
+        chat=_llm_chat,
+        is_failed=_llm_failed,
+        ask_score=float(getattr(mm.config, "past_context_ask_similarity", 0.5)),
+        details=lambda records, queries: mm.run_coroutine_threadsafe(
+            mm.load_past_chat_details(login_id, records, queries), timeout=timeout),
+    )
 
 
 def _past_search_words(query: str, memory_context: str) -> Optional[str]:

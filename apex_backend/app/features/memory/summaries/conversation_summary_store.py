@@ -807,6 +807,24 @@ class HybridConversationSummaryStore:
             except WatchError:
                 pass
 
+    async def forget(self, login_id: str, conversation_id: str) -> None:
+        """The user deleted the conversation: drop its cached and pending copies.
+
+        Raises on Redis failure. A write to Oracle already under way is undone
+        by the Oracle delete that follows (service/deletion.py).
+        """
+        def work() -> None:
+            member = dirty_member(login_id, conversation_id)
+            with self._redis_factory().pipeline(transaction=True) as pipe:
+                pipe.delete(item_key(login_id, conversation_id))
+                pipe.zrem(index_key(login_id), conversation_id)
+                pipe.srem(pending_key(login_id), conversation_id)
+                pipe.zrem(DIRTY_KEY, member)
+                pipe.hdel(FAILURES_KEY, member)
+                pipe.execute()
+
+        await self._run(work)
+
     async def drain(self, timeout_s: Optional[float]) -> PersistReport:
         """Write pending summaries, then drop clean cached copies."""
         report = await self.flush(timeout_s)
