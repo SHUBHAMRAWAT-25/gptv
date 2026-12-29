@@ -62,6 +62,7 @@ from .render_helpers import (  # noqa: F401  (moved; re-exported here)
     _rgb,
     _fill_shape,
     _no_fill,
+    _soften_large_corners,
     _no_line,
     _NSE_LOGO_CANDIDATES,
     _NSE_COVER_BASE,
@@ -358,6 +359,8 @@ def render_deck(deck: DeckState, *, footer_text: str = "") -> bytes:
         finally:
             if ctx_token is not None:
                 _indigo.reset_slide_context(ctx_token)
+        if not adaptive:
+            _soften_large_corners(slide)
         # Every slide of an NSE-branded deck shows the NSE logo WITH the "NSE"
         # wordmark beside it. Covers renderers that draw no chrome of their own
         # (indigo charts/tables/closing) and measured slides redrawn classic.

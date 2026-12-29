@@ -7,7 +7,7 @@ from __future__ import annotations
 import os
 from typing import Any, List, Optional, Tuple
 from pptx.dml.color import RGBColor
-from pptx.enum.shapes import MSO_SHAPE
+from pptx.enum.shapes import MSO_SHAPE, MSO_SHAPE_TYPE
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Pt
 from . import render_config as _render_config
@@ -62,6 +62,16 @@ def _fill_shape(shape, hex_color: str) -> None:
     fill = shape.fill
     fill.solid()
     fill.fore_color.rgb = _rgb(hex_color)
+
+
+def _soften_large_corners(slide, radius=Inches(0.14)) -> None:
+    """Give big rounded boxes one small corner radius (PowerPoint's default grows with the box)."""
+    for shape in slide.shapes:
+        if shape.shape_type != MSO_SHAPE_TYPE.AUTO_SHAPE or shape.auto_shape_type != MSO_SHAPE.ROUNDED_RECTANGLE:
+            continue
+        short_side = min(shape.width, shape.height)
+        if short_side >= Inches(0.9):
+            shape.adjustments[0] = min(shape.adjustments[0], radius / short_side)
 
 
 def _no_fill(shape) -> None:
@@ -574,7 +584,7 @@ def _add_title_bar(slide, title: str, theme: Theme, *, kicker: str = "", include
             theme=theme,
             font_name=theme.title_font,
             size_pt=10,
-            color_hex=theme.accent_color,
+            color_hex=theme.accent_text,
             bold=True,
             anchor=MSO_ANCHOR.BOTTOM,
             fit=True,
@@ -671,9 +681,11 @@ def _add_insight_annotation(slide, text: str, theme: Theme, *, top, height=Inche
         MSO_SHAPE.ROUNDED_RECTANGLE,
         MARGIN_X, _int_coord(top), _int_coord(box_w), _int_coord(height),
     )
-    _fill_shape(box, theme.secondary_accent if not theme.dark_mode else theme.accent_color)
+    box_fill = theme.secondary_accent if not theme.dark_mode else theme.accent_color
+    _fill_shape(box, box_fill)
     _no_line(box)
-    text_color = "#FFFFFF" if theme.dark_mode else "#1A1A1A"
+    r, g, b = hex_to_rgb_tuple(box_fill)
+    text_color = "#1A1A1A" if 0.299 * r + 0.587 * g + 0.114 * b > 128 else "#FFFFFF"
     _add_text_box(
         slide,
         left=MARGIN_X + Inches(0.18), top=top + Inches(0.04),

@@ -37,7 +37,7 @@ from app.features.ppt.apex_ppt.render_helpers import (
 
 def _render_title_slide(slide, data: Dict[str, Any], theme: Theme, deck: DeckState) -> None:
     """Theme-aware title slide with cleanly bounded header, subtitle, date, and branding."""
-    cover_bg = "#1A1F5C" if _is_nse_theme(theme) else (theme.bg_color if theme.dark_mode else theme.title_color)
+    cover_bg = theme.cover
     base = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, 0, SLIDE_W, SLIDE_H)
     _fill_shape(base, cover_bg)
     _no_line(base)
@@ -215,7 +215,7 @@ def _render_executive_summary(slide, data: Dict[str, Any], theme: Theme) -> None
     callout_h = Inches(0.68)
     callout_w = SLIDE_W - 2 * MARGIN_X
     callout = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, MARGIN_X, callout_top, callout_w, callout_h)
-    _fill_shape(callout, "#F8FAFC" if not theme.dark_mode else "#181A20")
+    _fill_shape(callout, theme.card_color)
     callout.line.color.rgb = _rgb(theme.accent_color)
     callout.line.width = Pt(1.2)
 
@@ -250,8 +250,8 @@ def _render_executive_summary(slide, data: Dict[str, Any], theme: Theme) -> None
     for i, card in enumerate(cards):
         left = MARGIN_X + i * (card_w + gap)
         box = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, left, card_top, card_w, card_h)
-        _fill_shape(box, "#FFFFFF" if not theme.dark_mode else "#1B1E26")
-        box.line.color.rgb = _rgb("#CBD5E1" if not theme.dark_mode else "#334155")
+        _fill_shape(box, theme.card_color)
+        box.line.color.rgb = _rgb(theme.card_border)
         box.line.width = Pt(1)
 
         # Card top accent bar
@@ -267,7 +267,7 @@ def _render_executive_summary(slide, data: Dict[str, Any], theme: Theme) -> None
             text=tag_text,
             theme=theme,
             font_name=theme.title_font, size_pt=10,
-            color_hex=theme.accent_color, bold=True,
+            color_hex=theme.accent_text, bold=True,
             fit=True, min_size_pt=8,
         )
 
@@ -298,7 +298,7 @@ def _render_executive_summary(slide, data: Dict[str, Any], theme: Theme) -> None
                 text=f"✦ {impact}",
                 theme=theme,
                 font_name=theme.title_font, size_pt=10,
-                color_hex=theme.accent_color, bold=True,
+                color_hex=theme.accent_text, bold=True,
                 anchor=MSO_ANCHOR.MIDDLE,
                 fit=True, min_size_pt=8,
             )
@@ -360,7 +360,7 @@ def _render_title_bullets(slide, data: Dict[str, Any], theme: Theme) -> None:
     height = CONTENT_BOTTOM - CONTENT_TOP
 
     left_card = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, MARGIN_X, top, left_w, height)
-    _fill_shape(left_card, "#1A1F5C" if not theme.dark_mode else "#121640")
+    _fill_shape(left_card, theme.cover if not theme.dark_mode else "#0B1220")
     left_card.line.color.rgb = _rgb(theme.accent_color)
     left_card.line.width = Pt(1.5)
 
@@ -403,8 +403,8 @@ def _render_title_bullets(slide, data: Dict[str, Any], theme: Theme) -> None:
 
     right_left = MARGIN_X + left_w + Inches(0.35)
     right_card = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, right_left, top, right_w, height)
-    _fill_shape(right_card, "#FFFFFF" if not theme.dark_mode else "#1B1E26")
-    right_card.line.color.rgb = _rgb("#CBD5E1" if not theme.dark_mode else "#334155")
+    _fill_shape(right_card, theme.card_color)
+    right_card.line.color.rgb = _rgb(theme.card_border)
     right_card.line.width = Pt(1.2)
 
     r_hdr = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, right_left, top, right_w, Inches(0.52))
@@ -460,7 +460,7 @@ def _render_two_column(slide, data: Dict[str, Any], theme: Theme) -> None:
     for i, col in enumerate(columns):
         left = _int_coord(MARGIN_X + i * (col_width + gap))
         card_box = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, left, _int_coord(CONTENT_TOP), col_width, col_height)
-        _fill_shape(card_box, "#FAFAFB" if not theme.dark_mode else "#181A20")
+        _fill_shape(card_box, theme.card_color)
         card_box.line.color.rgb = _rgb(colors[i % len(colors)])
         card_box.line.width = Pt(1.5)
 
@@ -501,7 +501,7 @@ def _render_comparison(slide, data: Dict[str, Any], theme: Theme) -> None:
     top_start = CONTENT_TOP
     if message:
         banner = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, MARGIN_X, CONTENT_TOP, SLIDE_W - 2 * MARGIN_X, Inches(0.54))
-        _fill_shape(banner, "#F5F7FA" if not theme.dark_mode else "#1B1E26")
+        _fill_shape(banner, theme.card_color)
         banner.line.color.rgb = _rgb(theme.accent_color)
         banner.line.width = Pt(1)
         _add_text_box(
@@ -537,7 +537,7 @@ def _render_comparison(slide, data: Dict[str, Any], theme: Theme) -> None:
     for i, col in enumerate(columns):
         left = _int_coord(MARGIN_X + i * (col_width + Inches(0.36)))
         card_box = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, left, _int_coord(top_start), col_width, col_height)
-        _fill_shape(card_box, "#FAFAFB" if not theme.dark_mode else "#181A20")
+        _fill_shape(card_box, theme.card_color)
         card_box.line.color.rgb = _rgb(colors[i % len(colors)])
         card_box.line.width = Pt(1.5)
 
@@ -596,8 +596,8 @@ def _render_three_column_cards(slide, data: Dict[str, Any], theme: Theme) -> Non
     for i, card in enumerate(cards):
         left = _int_coord(MARGIN_X + i * (width + gap))
         box = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, left, top, width, height)
-        _fill_shape(box, "#FFFFFF" if not theme.dark_mode else "#1B1E26")
-        box.line.color.rgb = _rgb("#CBD5E1" if not theme.dark_mode else "#334155")
+        _fill_shape(box, theme.card_color)
+        box.line.color.rgb = _rgb(theme.card_border)
         box.line.width = Pt(1.0)
 
         top_bar = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, left, top, width, _int_coord(Inches(0.06)))
@@ -612,7 +612,7 @@ def _render_three_column_cards(slide, data: Dict[str, Any], theme: Theme) -> Non
             text=tag_text,
             theme=theme,
             font_name=theme.title_font, size_pt=10,
-            color_hex=theme.accent_color, bold=True,
+            color_hex=theme.accent_text, bold=True,
             fit=True, min_size_pt=8,
         )
 
@@ -643,7 +643,7 @@ def _render_three_column_cards(slide, data: Dict[str, Any], theme: Theme) -> Non
                 text=f"✦ {impact_tag}",
                 theme=theme,
                 font_name=theme.title_font, size_pt=10,
-                color_hex=theme.accent_color, bold=True,
+                color_hex=theme.accent_text, bold=True,
                 anchor=MSO_ANCHOR.MIDDLE,
                 fit=True, min_size_pt=8,
             )
@@ -693,7 +693,7 @@ def _render_image_left_text_right(slide, data: Dict[str, Any], theme: Theme) -> 
 
     if not inserted:
         panel = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, img_left, img_top, img_w, img_h)
-        _fill_shape(panel, "#1A1F5C" if not theme.dark_mode else "#121640")
+        _fill_shape(panel, theme.cover if not theme.dark_mode else "#0B1220")
         panel.line.color.rgb = _rgb(theme.accent_color)
         panel.line.width = Pt(1.5)
         bar = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, img_left, img_top, img_w, Inches(0.08))
@@ -752,8 +752,8 @@ def _render_quote_callout(slide, data: Dict[str, Any], theme: Theme) -> None:
     q_top = CONTENT_TOP
     q_h = Inches(3.05)
     q_card = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, MARGIN_X, q_top, card_w, q_h)
-    _fill_shape(q_card, "#F8FAFC" if not theme.dark_mode else "#181A20")
-    q_card.line.color.rgb = _rgb("#CBD5E1" if not theme.dark_mode else "#334155")
+    _fill_shape(q_card, theme.card_color)
+    q_card.line.color.rgb = _rgb(theme.card_border)
     q_card.line.width = Pt(1.2)
 
     q_bar = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, MARGIN_X, q_top, Inches(0.10), q_h)
@@ -767,7 +767,7 @@ def _render_quote_callout(slide, data: Dict[str, Any], theme: Theme) -> None:
         text="\u201C",
         theme=theme,
         font_name=theme.title_font, size_pt=72,
-        color_hex=theme.accent_color, bold=True,
+        color_hex=theme.accent_text, bold=True,
     )
     _add_text_box(
         slide,
@@ -787,7 +787,7 @@ def _render_quote_callout(slide, data: Dict[str, Any], theme: Theme) -> None:
         text=f"— {attribution}" if attribution else "",
         theme=theme,
         size_pt=theme.body_pt,
-        color_hex=theme.accent_color, bold=True,
+        color_hex=theme.accent_text, bold=True,
         anchor=MSO_ANCHOR.MIDDLE,
         fit=True, min_size_pt=10,
     )
@@ -795,7 +795,7 @@ def _render_quote_callout(slide, data: Dict[str, Any], theme: Theme) -> None:
         ctx_top = q_top + q_h + Inches(0.20)
         ctx_h = CONTENT_BOTTOM - ctx_top
         ctx_card = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, MARGIN_X, ctx_top, card_w, ctx_h)
-        _fill_shape(ctx_card, "#FFFFFF" if not theme.dark_mode else "#1B1E26")
+        _fill_shape(ctx_card, theme.card_color)
         ctx_card.line.color.rgb = _rgb(theme.accent_color)
         ctx_card.line.width = Pt(1.0)
         _add_text_box(
@@ -838,7 +838,7 @@ def _render_recommendation_card(slide, data: Dict[str, Any], theme: Theme) -> No
     rat_top = top + box_h + Inches(0.14)
     rat_h = Inches(1.22)
     rat_card = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, MARGIN_X, rat_top, SLIDE_W - 2 * MARGIN_X, rat_h)
-    _fill_shape(rat_card, "#F8FAFC" if not theme.dark_mode else "#1E293B")
+    _fill_shape(rat_card, theme.card_color)
     rat_card.line.color.rgb = _rgb(theme.accent_color)
     rat_card.line.width = Pt(1)
 
@@ -862,7 +862,7 @@ def _render_recommendation_card(slide, data: Dict[str, Any], theme: Theme) -> No
             text="ACTIONABLE NEXT STEPS",
             theme=theme,
             font_name=theme.title_font, size_pt=11,
-            color_hex=theme.accent_color, bold=True,
+            color_hex=theme.accent_text, bold=True,
         )
         step_top = step_header_top + Inches(0.32)
         step_h = CONTENT_BOTTOM - step_top
@@ -872,8 +872,8 @@ def _render_recommendation_card(slide, data: Dict[str, Any], theme: Theme) -> No
         for idx, s in enumerate(next_steps):
             s_left = MARGIN_X + idx * (step_w + gap)
             s_box = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, s_left, step_top, step_w, step_h)
-            _fill_shape(s_box, "#FFFFFF" if not theme.dark_mode else "#181A20")
-            s_box.line.color.rgb = _rgb("#CBD5E1" if not theme.dark_mode else "#334155")
+            _fill_shape(s_box, theme.card_color)
+            s_box.line.color.rgb = _rgb(theme.card_border)
             s_box.line.width = Pt(1)
 
             t_bar = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, s_left, step_top, step_w, Inches(0.06))
@@ -887,7 +887,7 @@ def _render_recommendation_card(slide, data: Dict[str, Any], theme: Theme) -> No
                 text=f"STEP 0{idx+1}",
                 theme=theme,
                 font_name=theme.title_font, size_pt=10,
-                color_hex=theme.accent_color, bold=True,
+                color_hex=theme.accent_text, bold=True,
             )
             _add_text_box(
                 slide,
@@ -904,15 +904,15 @@ def _render_recommendation_card(slide, data: Dict[str, Any], theme: Theme) -> No
 def _render_closing_slide(slide, data: Dict[str, Any], theme: Theme) -> None:
     """Render a clean, professional closing slide with topic takeaway and discussion prompt."""
     base = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, 0, 0, SLIDE_W, SLIDE_H)
-    is_dark = getattr(theme, "dark_mode", False) or getattr(theme, "is_dark", False)
-    _fill_shape(base, "#1A1F5C" if _is_nse_theme(theme) else (theme.bg_color if is_dark else theme.title_color))
+    _fill_shape(base, theme.cover)
     _no_line(base)
     spTree = base._element.getparent()
     spTree.remove(base._element)
     spTree.insert(2, base._element)
 
     accent_bar = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, Inches(0.8), Inches(1.75), Inches(1.2), Inches(0.08))
-    _fill_shape(accent_bar, theme.accent_color)
+    # An accent that matches the cover would be invisible.
+    _fill_shape(accent_bar, theme.secondary_accent if theme.accent_color == theme.cover else theme.accent_color)
     _no_line(accent_bar)
 
     raw_title = str(data.get("action_title") or "Thank You").strip()
@@ -939,7 +939,7 @@ def _render_closing_slide(slide, data: Dict[str, Any], theme: Theme) -> None:
     card_top = Inches(3.40)
     card_h = Inches(1.65)
     card = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, Inches(0.8), card_top, SLIDE_W - Inches(1.6), card_h)
-    _fill_shape(card, "#FFFFFF")
+    _fill_shape(card, theme.card_color)
     _no_line(card)
 
     _add_text_box(
@@ -950,7 +950,7 @@ def _render_closing_slide(slide, data: Dict[str, Any], theme: Theme) -> None:
         theme=theme,
         font_name=theme.title_font,
         size_pt=11,
-        color_hex=theme.accent_color,
+        color_hex=theme.accent_text,
         bold=True,
     )
 
@@ -962,7 +962,7 @@ def _render_closing_slide(slide, data: Dict[str, Any], theme: Theme) -> None:
         theme=theme,
         font_name=theme.body_font,
         size_pt=17,
-        color_hex="#1E293B",
+        color_hex=theme.body_color,
         bold=False,
         anchor=MSO_ANCHOR.MIDDLE,
         fit=True, min_size_pt=11,

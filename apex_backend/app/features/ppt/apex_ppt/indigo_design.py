@@ -37,9 +37,10 @@ TEAL = "#1E6470"
 PURPLE = "#5B3E8C"
 RED = "#E31D26"
 AMBER = "#ECAE0E"
-LAVENDER = "#F4F2F8"
-LAVENDER_2 = "#EDEAF4"
-BORDER = "#D9D5E4"
+PAGE = "#F1F2FB"               # slide background; same as the theme bg_color
+LAVENDER = "#C6CBEC"           # rounded content boxes; same as the theme card_color
+LAVENDER_2 = "#E6E8F7"
+BORDER = "#A9B0DE"
 MUTED = "#6E687F"
 ON_DARK_BODY = "#DDD7EF"
 ON_DARK_LEAD = "#CFC8E8"
@@ -397,7 +398,7 @@ def _numbered_cards(slide, cards: List[Dict[str, Any]], theme: Theme, *, top) ->
     height = min(BODY_BOTTOM - top, Inches(3.9 if longest < 220 else 5.2))
     for i, card in enumerate(cards):
         left = LEFT + i * (width + gap)
-        _rect(slide, left, top, width, height, "#FFFFFF", rounded=True, radius=0.04, border=BORDER)
+        _rect(slide, left, top, width, height, LAVENDER, rounded=True, radius=0.04, border=BORDER)
         pad = Inches(0.3)
         _badge(slide, left + pad, top + pad, str(i + 1), theme)
         _text(
@@ -427,7 +428,7 @@ def _numbered_grid(slide, items: List[Tuple[str, str, str]], theme: Theme, *, to
         r, c = divmod(i, cols)
         left = LEFT + c * (COL_W + COL_GAP)
         y = top + r * (height + row_gap)
-        _rect(slide, left, y, width, height, "#FFFFFF", rounded=True, radius=0.06, border=BORDER)
+        _rect(slide, left, y, width, height, LAVENDER, rounded=True, radius=0.06, border=BORDER)
         badge = Inches(0.42)
         _badge(slide, left + Inches(0.25), y + Inches(0.22), str(i + 1), theme,
                size=badge, fill=ORANGE, font_pt=15, oval=True)
@@ -464,7 +465,7 @@ def _lead_text(data: Dict[str, Any]) -> str:
 
 
 def render_card_slide(slide, data: Dict[str, Any], theme: Theme, *, max_cards: int = 4) -> None:
-    _paint_background(slide, "#FFFFFF")
+    _paint_background(slide, PAGE)
     add_header(slide, str(data.get("action_title") or ""), theme)
     cards = [c for c in (data.get("cards") or []) if isinstance(c, dict)]
     lead = _lead_text(data)
@@ -487,7 +488,7 @@ def render_card_slide(slide, data: Dict[str, Any], theme: Theme, *, max_cards: i
 
 
 def render_title_bullets(slide, data: Dict[str, Any], theme: Theme) -> None:
-    _paint_background(slide, "#FFFFFF")
+    _paint_background(slide, PAGE)
     add_header(slide, str(data.get("action_title") or ""), theme)
     bullets = [str(b) for b in (data.get("bullets") or []) if str(b).strip()]
     if not bullets:
@@ -504,7 +505,7 @@ def render_title_bullets(slide, data: Dict[str, Any], theme: Theme) -> None:
 
 
 def render_title_body(slide, data: Dict[str, Any], theme: Theme) -> None:
-    _paint_background(slide, "#FFFFFF")
+    _paint_background(slide, PAGE)
     add_header(slide, str(data.get("action_title") or ""), theme)
     body = " ".join(str(data.get("body_text") or "").split())
     if not body:
@@ -516,7 +517,7 @@ def render_title_body(slide, data: Dict[str, Any], theme: Theme) -> None:
         return
     _callout(slide, LEFT, BODY_TOP, CONTENT_W, Inches(1.0), lead, theme, size=15)
     _rect(slide, LEFT, Inches(2.85), CONTENT_W, BODY_BOTTOM - Inches(2.85),
-          "#FFFFFF", rounded=True, radius=0.03, border=BORDER)
+          LAVENDER, rounded=True, radius=0.03, border=BORDER)
     _text(
         slide, LEFT + Inches(0.35), Inches(3.05), CONTENT_W - Inches(0.7),
         BODY_BOTTOM - Inches(3.25), rest, theme, size=15, color=INK, min_size=11,
@@ -524,7 +525,7 @@ def render_title_body(slide, data: Dict[str, Any], theme: Theme) -> None:
 
 
 def render_two_column(slide, data: Dict[str, Any], theme: Theme) -> None:
-    _paint_background(slide, "#FFFFFF")
+    _paint_background(slide, PAGE)
     add_header(slide, str(data.get("action_title") or ""), theme)
     columns = [c if isinstance(c, dict) else {} for c in (data.get("columns") or [])]
     columns = (columns + [{}, {}])[:2]
@@ -534,7 +535,7 @@ def render_two_column(slide, data: Dict[str, Any], theme: Theme) -> None:
     for i, col in enumerate(columns):
         accent = (TEAL, PURPLE)[i]
         left = LEFT + i * (COL_W + COL_GAP)
-        _rect(slide, left, top, COL_W, height, "#FFFFFF", border=BORDER)
+        _rect(slide, left, top, COL_W, height, LAVENDER, rounded=True, radius=0.03, border=BORDER)
         _rect(slide, left, top, COL_W, band_h, accent)
         _text(
             slide, left + Inches(0.3), top, COL_W - Inches(2.4), band_h,
@@ -556,14 +557,14 @@ def render_two_column(slide, data: Dict[str, Any], theme: Theme) -> None:
         if takeaway:
             _callout(
                 slide, left + Inches(0.25), top + height - Inches(0.85),
-                COL_W - Inches(0.5), Inches(0.65), takeaway, theme, size=12, bar=accent,
+                COL_W - Inches(0.5), Inches(0.65), takeaway, theme, size=12, fill=LAVENDER_2, bar=accent,
             )
 
 
 def render_four_box(slide, data: Dict[str, Any], theme: Theme, *,
                     labels_override: Optional[Dict[str, str]] = None,
                     accents: Optional[Dict[str, str]] = None) -> None:
-    _paint_background(slide, "#FFFFFF")
+    _paint_background(slide, PAGE)
     add_header(slide, str(data.get("action_title") or ""), theme)
     quadrants = data.get("quadrants") or {}
     accents = accents or {"tl": TEAL, "tr": PURPLE, "bl": INDIGO, "br": ORANGE}
@@ -576,7 +577,7 @@ def render_four_box(slide, data: Dict[str, Any], theme: Theme, *,
         top = BODY_TOP + r * (height + row_gap)
         q = quadrants.get(key) or {}
         accent = accents[key]
-        _rect(slide, left, top, COL_W, height, "#FFFFFF", border=BORDER)
+        _rect(slide, left, top, COL_W, height, LAVENDER, rounded=True, radius=0.03, border=BORDER)
         _rect(slide, left, top, COL_W, band_h, accent)
         label = str(q.get("label") or (labels_override or {}).get(key) or key.upper())
         _text(
@@ -616,7 +617,7 @@ def render_ansoff(slide, data: Dict[str, Any], theme: Theme) -> None:
 
 
 def render_stat_cards(slide, data: Dict[str, Any], theme: Theme) -> None:
-    _paint_background(slide, "#FFFFFF")
+    _paint_background(slide, PAGE)
     add_header(slide, str(data.get("action_title") or ""), theme)
     cards = [c for c in (data.get("cards") or []) if isinstance(c, dict)][:5]
     if not cards:
@@ -630,7 +631,7 @@ def render_stat_cards(slide, data: Dict[str, Any], theme: Theme) -> None:
     for i, c in enumerate(cards):
         accent = theme.data_palette[i % 3]
         left = LEFT + i * (width + gap)
-        _rect(slide, left, top, width, height, LAVENDER)
+        _rect(slide, left, top, width, height, LAVENDER, rounded=True, radius=0.04)
         _rect(slide, left, top, width, Inches(0.1), accent)
         pad = Inches(0.25)
         _text(
@@ -741,7 +742,7 @@ def render_recommendation(slide, data: Dict[str, Any], theme: Theme) -> None:
 
 def render_vertical_insights(slide, data: Dict[str, Any], theme: Theme) -> None:
     """Numbered rows with separate heading and supporting insight columns."""
-    _paint_background(slide, "#FFFFFF")
+    _paint_background(slide, PAGE)
     add_header(slide, str(data.get("action_title") or ""), theme)
     cards = [c for c in (data.get("cards") or []) if isinstance(c, dict)][:6]
     lead = _lead_text(data)
@@ -760,7 +761,7 @@ def render_vertical_insights(slide, data: Dict[str, Any], theme: Theme) -> None:
         _text(
             slide, LEFT + Inches(0.28), y + Inches(0.12), Inches(0.45),
             row_height - Inches(0.24), f"{i + 1:02d}", theme,
-            size=18, color=ORANGE, bold=True, min_size=11,
+            size=18, color=INDIGO, bold=True, min_size=11,
         )
         _text(
             slide, LEFT + Inches(0.88), y + Inches(0.10), Inches(3.0),

@@ -66,7 +66,7 @@ def _render_four_box_matrix(slide, data: Dict[str, Any], theme: Theme, *, labels
             text=label_text,
             theme=theme,
             font_name=theme.title_font, size_pt=15,
-            color_hex=theme.accent_color, bold=True,
+            color_hex=theme.accent_text, bold=True,
             fit=True, min_size_pt=10,
         )
         points = [str(p) for p in (q.get("points") or []) if str(p).strip()]
@@ -187,8 +187,8 @@ def _render_timeline(slide, data: Dict[str, Any], theme: Theme) -> None:
 
         # Deliverables Card below axis (Y = 2.62" to 5.08")
         card = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, col_left, card_top, col_w, card_h)
-        _fill_shape(card, "#FFFFFF" if not theme.dark_mode else "#1B1E26")
-        card.line.color.rgb = _rgb("#CBD5E1" if not theme.dark_mode else "#334155")
+        _fill_shape(card, theme.card_color)
+        card.line.color.rgb = _rgb(theme.card_border)
         card.line.width = Pt(1)
 
         c_bar = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, col_left, card_top, col_w, Inches(0.05))
@@ -217,7 +217,7 @@ def _render_timeline(slide, data: Dict[str, Any], theme: Theme) -> None:
     t2_w = avail_w
     t2_h = CONTENT_BOTTOM - t2_top
     t2_box = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, t2_left, t2_top, t2_w, t2_h)
-    _fill_shape(t2_box, "#F8FAFC" if not theme.dark_mode else "#181A20")
+    _fill_shape(t2_box, theme.card_color)
     t2_box.line.color.rgb = _rgb(theme.accent_color)
     t2_box.line.width = Pt(1.2)
 
@@ -281,8 +281,8 @@ def _render_process_flow(slide, data: Dict[str, Any], theme: Theme) -> None:
         left = _int_coord(MARGIN_X + i * (width + gap))
 
         step_card = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, left, top, width, t1_h)
-        _fill_shape(step_card, "#FFFFFF" if not theme.dark_mode else "#1B1E26")
-        step_card.line.color.rgb = _rgb("#CBD5E1" if not theme.dark_mode else "#334155")
+        _fill_shape(step_card, theme.card_color)
+        step_card.line.color.rgb = _rgb(theme.card_border)
         step_card.line.width = Pt(1)
 
         h_bar = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, left, top, width, _int_coord(Inches(0.56)))
@@ -340,7 +340,7 @@ def _render_process_flow(slide, data: Dict[str, Any], theme: Theme) -> None:
                 text="→",
                 theme=theme,
                 font_name=theme.title_font, size_pt=14,
-                color_hex=theme.accent_color, bold=True,
+                color_hex=theme.accent_text, bold=True,
                 align=PP_ALIGN.CENTER, anchor=MSO_ANCHOR.MIDDLE,
             )
 
@@ -351,7 +351,7 @@ def _render_process_flow(slide, data: Dict[str, Any], theme: Theme) -> None:
     t2_height = CONTENT_BOTTOM - t2_top
 
     t2_box = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, t2_left, t2_top, t2_width, t2_height)
-    _fill_shape(t2_box, "#F8FAFC" if not theme.dark_mode else "#181A20")
+    _fill_shape(t2_box, theme.card_color)
     t2_box.line.color.rgb = _rgb(theme.accent_color)
     t2_box.line.width = Pt(1.2)
 
@@ -493,8 +493,8 @@ def _render_stat_cards(slide, data: Dict[str, Any], theme: Theme) -> None:
     for i, c in enumerate(cards):
         left = MARGIN_X + i * (width + gap)
         box = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, left, top, width, t1_height)
-        _fill_shape(box, "#FFFFFF" if not theme.dark_mode else "#1B1E26")
-        box.line.color.rgb = _rgb("#CBD5E1" if not theme.dark_mode else "#334155")
+        _fill_shape(box, theme.card_color)
+        box.line.color.rgb = _rgb(theme.card_border)
         box.line.width = Pt(1.0)
 
         stat_bar = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, left, top, width, Inches(0.06))
@@ -549,7 +549,7 @@ def _render_stat_cards(slide, data: Dict[str, Any], theme: Theme) -> None:
     t2_height = CONTENT_BOTTOM - t2_top
 
     t2_box = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, t2_left, t2_top, t2_width, t2_height)
-    _fill_shape(t2_box, "#F8FAFC" if not theme.dark_mode else "#181A20")
+    _fill_shape(t2_box, theme.card_color)
     t2_box.line.color.rgb = _rgb(theme.accent_color)
     t2_box.line.width = Pt(1.2)
 

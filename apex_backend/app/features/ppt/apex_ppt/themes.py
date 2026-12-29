@@ -51,6 +51,12 @@ class Theme:
     secondary_accent: str
     muted_color: str                 # footnotes, low-emphasis text
 
+    # Boxes and cover ------------------------------------------------
+    card_color: str = "#F8FAFC"      # fill of the rounded content boxes
+    card_border: str = "#CBD5E1"
+    cover_color: str = ""            # cover + closing background; "" = title_color (bg_color on dark themes)
+    accent_text_color: str = ""      # small accent-coloured text; "" = accent_color
+
     # Chart / data palette (6 colors used in rotation)
     data_palette: Tuple[str, ...] = (
         "#1F4E79", "#2E75B6", "#9DC3E6", "#BDD7EE", "#DEEBF7", "#F2F2F2",
@@ -85,6 +91,16 @@ class Theme:
     description: str = ""
     category: str = "general"        # "nse" | "consulting" | "general" | "dark"
     best_for: str = ""
+
+    @property
+    def cover(self) -> str:
+        """Background of the cover and closing slides."""
+        return self.cover_color or (self.bg_color if self.dark_mode else self.title_color)
+
+    @property
+    def accent_text(self) -> str:
+        """Accent colour for text, dark enough to read on ``card_color``."""
+        return self.accent_text_color or self.accent_color
 
     def get_typography_spec(self) -> TypographySpec:
         """Return the stable typography spec for this theme."""
@@ -125,43 +141,49 @@ _MCKINSEY_BLUE = Theme(
 )
 
 _BCG_GREEN = Theme(
-    description="Green cover, gold accents",
+    description="Green cover, soft green slides",
     category="nse",
     best_for="Strategy and sustainability",
     name="bcg_green",
     label="NSE Green",
-    bg_color="#FFFFFF",
+    bg_color="#EFF8F2",
     title_color="#004B3B",           # BCG forest
-    subtitle_color="#009A44",
+    subtitle_color="#00803A",
     body_color="#2B2B2B",
-    accent_color="#009A44",
+    accent_color="#00803A",
     secondary_accent="#C2A33F",      # BCG gold
     muted_color="#6B7280",
+    card_color="#CBE8D5",
+    card_border="#98CFAC",
+    accent_text_color="#006B30",
     data_palette=(
-        "#004B3B", "#009A44", "#77B800", "#C2A33F", "#B3B3B3", "#E6E6E6",
+        "#004B3B", "#C2A33F", "#00803A", "#77B800", "#8A9A92", "#CBE8D5",
     ),
-    title_font="Arial",
-    body_font="Arial",
+    title_font="Calibri",
+    body_font="Calibri",
     title_bold=True,
 )
 
 _BAIN_RED = Theme(
-    description="Black cover, bold red accents",
+    description="Charcoal cover, soft red slides",
     category="nse",
     best_for="High-impact proposals",
     name="bain_red",
     label="NSE Red",
-    bg_color="#FFFFFF",
-    title_color="#1A1A1A",
-    subtitle_color="#CC0000",        # Bain red
+    bg_color="#FCF3F3",
+    title_color="#2B2B2B",
+    subtitle_color="#C8102E",        # Bain red
     body_color="#333333",
-    accent_color="#CC0000",
+    accent_color="#C8102E",
     secondary_accent="#4A5A6A",      # slate
-    muted_color="#808080",
+    muted_color="#6B7280",
+    card_color="#F6D5D8",
+    card_border="#E6A9AF",
+    accent_text_color="#A50D26",
     data_palette=(
-        "#CC0000", "#1A1A1A", "#4A5A6A", "#8C9CA8", "#C8C8C8", "#E6E6E6",
+        "#C8102E", "#4A5A6A", "#2B2B2B", "#8C9CA8", "#E08A95", "#F6D5D8",
     ),
-    title_font="Times New Roman",
+    title_font="Calibri",
     body_font="Calibri",
     title_bold=True,
 )
@@ -188,20 +210,22 @@ _CORPORATE_NEUTRAL = Theme(
 )
 
 _LIGHT_NEUTRAL = Theme(
-    description="Slate cover, soft grey slides",
+    description="Slate cover, teal accents",
     category="nse",
     best_for="Handouts and reading decks",
     name="light_neutral",
     label="NSE Grey",
-    bg_color="#F5F6F8",
-    title_color="#374151",
-    subtitle_color="#64748B",
+    bg_color="#F3F5F7",
+    title_color="#1F2937",
+    subtitle_color="#0F766E",
     body_color="#374151",
-    accent_color="#64748B",
-    secondary_accent="#94A3B8",
+    accent_color="#0F766E",
+    secondary_accent="#64748B",
     muted_color="#6B7280",
+    card_color="#DCE2E9",
+    card_border="#B9C4D0",
     data_palette=(
-        "#475569", "#64748B", "#94A3B8", "#CBD5E1", "#0F766E", "#E2E8F0",
+        "#0F766E", "#64748B", "#1F2937", "#94A3B8", "#5EADA5", "#DCE2E9",
     ),
     title_font="Calibri",
     body_font="Calibri",
@@ -221,8 +245,10 @@ _DARK_NEUTRAL = Theme(
     accent_color="#38BDF8",
     secondary_accent="#64748B",
     muted_color="#9CA3AF",
+    card_color="#1F2937",
+    card_border="#374151",
     data_palette=(
-        "#38BDF8", "#64748B", "#A3E635", "#F59E0B", "#A78BFA", "#CBD5E1",
+        "#38BDF8", "#F59E0B", "#A3E635", "#A78BFA", "#64748B", "#CBD5E1",
     ),
     title_font="Calibri",
     body_font="Calibri",
@@ -243,6 +269,8 @@ _STARTUP_DARK = Theme(
     accent_color="#7DF9FF",
     secondary_accent="#FF5E78",      # neon pink
     muted_color="#9CA3AF",
+    card_color="#1B1E26",
+    card_border="#334155",
     data_palette=(
         "#7DF9FF", "#FF5E78", "#FFD166", "#06D6A0", "#9B5DE5", "#F1F1F1",
     ),
@@ -264,7 +292,7 @@ _NSE_BLUE = Theme(
     best_for="Circulars and formal reports",
     name="nse_blue",
     label="NSE Blue",
-    bg_color="#FFFFFF",
+    bg_color="#EFF5FC",
     title_color="#003366",  
     #title_color="#FFFFFF",         # NSE deep blue (similar to NSE logo)
     subtitle_color="#0066CC",        # NSE bright blue accent
@@ -272,6 +300,9 @@ _NSE_BLUE = Theme(
     accent_color="#0066CC",          # NSE blue accent
     secondary_accent="#0099CC",      # Lighter NSE blue
     muted_color="#666666",
+    card_color="#CCE0F5",
+    card_border="#9DC3EA",
+    accent_text_color="#0052A3",
     data_palette=(
         "#003366", "#0066CC", "#0099CC", "#3399FF", "#66CCFF", "#CCDDFF",
     ),
@@ -294,6 +325,7 @@ _NSE_DARK_BLUE = Theme(
     accent_color="#0055AA",
     secondary_accent="#0077CC",
     muted_color="#555555",
+    cover_color="#1A1F5C",
     data_palette=(
         "#002244", "#0055AA", "#0077CC", "#0099EE", "#33BBFF", "#66CCFF",
     ),
@@ -316,6 +348,7 @@ _NSE_PROFESSIONAL = Theme(
     accent_color="#E94560",          # NSE red accent
     secondary_accent="#0F3460",      # Dark blue
     muted_color="#666666",
+    cover_color="#1A1F5C",
     data_palette=(
         "#1A1A2E", "#16213E", "#E94560", "#0F3460", "#533483", "#E6E6E6",
     ),
@@ -329,13 +362,16 @@ _NSE_CORPORATE = Theme(
     best_for="Internal and regulatory decks",
     name="nse_corporate",
     label="NSE Corporate",
-    bg_color="#F7F8FA",
+    bg_color="#F4F5FB",
     title_color="#1A1F5C",           # deep navy headings
     subtitle_color="#5A6278",
     body_color="#1E243A",
     accent_color="#E86A17",          # orange section labels / emphasis
     secondary_accent="#C4281C",      # brand red (footer strip)
-    muted_color="#8A90A0",
+    muted_color="#6B7280",
+    card_color="#DADDF0",
+    card_border="#B4BADF",
+    accent_text_color="#A84300",
     data_palette=(
         "#1A1F5C", "#E86A17", "#C4281C", "#F0B42E", "#2A2F7A", "#EEF1F6",
     ),
@@ -359,13 +395,15 @@ _NSE_INDIGO = Theme(
     best_for="Leadership and program reviews",
     name="nse_indigo",
     label="NSE Indigo",
-    bg_color="#FFFFFF",
+    bg_color="#F1F2FB",
     title_color="#302565",           # indigo headings
     subtitle_color="#E66F25",        # orange kicker / subtitle
     body_color="#2A2440",            # ink body text
     accent_color="#302565",
     secondary_accent="#E66F25",
     muted_color="#6E687F",
+    card_color="#C6CBEC",
+    card_border="#A9B0DE",
     data_palette=(
         "#1E6470", "#5B3E8C", "#302565", "#E66F25", "#ECAE0E", "#9A93B0",
     ),

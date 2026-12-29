@@ -35,6 +35,15 @@ def _add_category_chart(
 ):
     chart_shape = slide.shapes.add_chart(chart_kind, left, top, width, height, chart_data)
     chart = chart_shape.chart
+    # Axis, legend and data-label text; PowerPoint's default black is unreadable on dark slides.
+    chart.font.name = theme.body_font
+    chart.font.size = Pt(12)
+    chart.font.color.rgb = _rgb(theme.body_color)
+    if chart_kind != XL_CHART_TYPE.DOUGHNUT:
+        chart.value_axis.has_major_gridlines = True
+        chart.value_axis.major_gridlines.format.line.color.rgb = _rgb(theme.card_border)
+        chart.value_axis.format.line.color.rgb = _rgb(theme.card_border)
+        chart.category_axis.format.line.color.rgb = _rgb(theme.card_border)
     if number_format:
         # PDF data keeps its source precision (e.g. 125.50, not 125.5).
         try:
@@ -303,14 +312,14 @@ def _render_table_like(slide, data: Dict[str, Any], theme: Theme, *, heat_map: b
         zebra_a, zebra_b = "#2A2F3A", "#1B1E26"
         body_text = "#ECEFF4"
     else:
-        zebra_a, zebra_b = "#FFFFFF", "#E8EBF0"
+        zebra_a, zebra_b = theme.bg_color, theme.card_color
         body_text = theme.body_color
 
     for c, h in enumerate(headers):
         cell = t.cell(0, c)
         cell.text = h[:60]
         cell.vertical_anchor = MSO_ANCHOR.MIDDLE
-        _fill_table_cell_background(cell, theme.title_color)
+        _fill_table_cell_background(cell, theme.title_color if not theme.dark_mode else theme.card_border)
         _style_table_cell_text(
             cell, theme=theme, size_pt=min(theme.table_header_pt, body_pt + 1), color_hex="#FFFFFF", bold=True,
             font_name=theme.title_font,

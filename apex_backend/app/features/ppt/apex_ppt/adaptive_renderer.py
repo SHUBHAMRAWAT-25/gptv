@@ -25,7 +25,7 @@ def render_slide(slide, data, theme, deck):
     accent_rgb = r.hex_to_rgb_tuple(theme.accent_color)
     colors = {"body": theme.body_color, "title": theme.title_color,
               "on_accent": "#111827" if sum(accent_rgb) > 440 else "#FFFFFF"}
-    fills = {"soft": "#20293A" if theme.dark_mode else "#F3F5F9", "accent": theme.accent_color}
+    fills = {"soft": theme.card_color, "accent": theme.accent_color}
     for element in plan.elements:
         box = element.box
         rect = tuple(Inches(v) for v in (box.x, box.y, box.w, box.h))
