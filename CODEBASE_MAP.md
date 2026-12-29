@@ -183,7 +183,7 @@ Helpdesk QA service · email splitter API · image-gen provider.
 | `lib/chat-stream-handler.ts`, `chat-routing.ts`, `chat-types.ts`, `chat-storage.ts` | Stream parsing, mode/detailed normalisation, types, local storage. |
 | `lib/intent-prompts.ts` | Mirror of backend `intent_prompts.py`. |
 | `lib/config.ts` + `config/settings.yaml` | UI config (env vars override YAML). |
-| `lib/idam-feature-access.ts`, `lib/feature-visibility.ts`, `components/FeatureRouteGuard.tsx` | Per-user feature access from IDAM `AUM_FEATURE_OPTIONS`. `UNIVERSAL_FEATURE_IDS` always visible. |
+| `lib/idam-feature-access.ts`, `lib/feature-visibility.ts`, `components/FeatureRouteGuard.tsx` | Per-user feature access from IDAM `AUM_FEATURE_OPTIONS`. `UNIVERSAL_FEATURE_IDS` always visible; Helpdesk Chatbot and Marketplace only when IDAM responds and `AUM_FEATURE_OPTIONS` lists them (fail closed; API routes too via `lib/server/require-feature.ts`). |
 | `lib/traffic-control*.ts`, `high-traffic-handler.ts` | Client/server rate limiting & circuit breaker (`RATE_LIMIT_*`, `CIRCUIT_BREAKER_*`). |
 | `lib/saml*.ts`, `lib/ldap/`, `lib/jwt*.ts`, `actions/` | Auth (SAML / LDAP / JWT). |
 | `lib/server/jwt-subject.ts` | Signed-in user (LDAP session cookie, else proxy header) → backend token `sub`; must equal the `user` sent to `/chat`. |

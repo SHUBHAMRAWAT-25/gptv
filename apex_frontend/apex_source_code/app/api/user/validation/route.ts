@@ -80,15 +80,15 @@ async function proxyToIdam(
     });
   } catch (error) {
     console.error('Error getting user login ID:', error);
-    // A signed-in user (LDAP or SSO session) should still see the app when
-    // IDAM cannot be reached. Feature checks treat `skipped` as allow-all,
-    // matching the "IDAM not configured" path.
+    // IDAM cannot be reached. Feature checks treat `skipped` as "universal features only"
+    // (NSE GPT and Document Parser), matching the "IDAM not configured" path.
     if (inputString) {
       return NextResponse.json({
         success: true,
         data: {
           skipped: true,
-          message: 'IDAM is unavailable. Signed-in users keep access to the full app.',
+          message: 'IDAM is unavailable. Only NSE GPT and Document Parser are available.',
+          // message: 'IDAM is unavailable. Signed-in users keep access to the full app.',
         },
       });
     }
