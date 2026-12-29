@@ -31,7 +31,7 @@ export const NULL_SESSION_UUID = "00000000-0000-0000-0000-000000000000";
 // ---------------------------------------------------------------------------
 // JWT
 // ---------------------------------------------------------------------------
-export const JWT_TTL_SECONDS = 30;
+export const JWT_TTL_SECONDS = 300;
 export const JWT_FALLBACK_TIMEOUT_MS = 8_000; // max wait for a fresh JWT before giving up
 
 // ---------------------------------------------------------------------------

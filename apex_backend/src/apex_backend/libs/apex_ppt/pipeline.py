@@ -593,7 +593,7 @@ def _handle_generate_new(
     else:
         source_line = ""
 
-    result["report"] = report + theme_line + source_line
+    result["report"] = report 
     if pdf_mode:
         limitations = context.presentation_source["limitations"]
         result["unverified"] = list(limitations)
@@ -1005,7 +1005,7 @@ def _build_result(
     grounding: str = "open",
     source_mode: Optional[str] = None,
 ) -> Dict[str, Any]:
-    report_lines: List[str] = [f"# {headline}", ""]
+    """report_lines: List[str] = [f"# {headline}", ""]
     if grounding == "strict":
         report_lines.append("> Built only from your uploaded content. Structure and framing were added by APEX.\n")
     elif source_mode == "none":
@@ -1066,7 +1066,10 @@ def _build_result(
         report_lines.append("")
 
     report_lines.append(f"Download **{ppt_filename}** from the attachments below.")
-
+    """
+    report_lines: List[str] = [
+        f"Your presentation **{ppt_filename}** is ready (Theme: `{get_theme(deck.theme).label}`). Download it from the attachments below."
+    ]
     # Follow-up suggestions
     followups = _suggest_followups(deck)
 
