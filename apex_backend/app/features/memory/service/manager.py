@@ -27,6 +27,7 @@ from app.features.memory.service.extraction import ExtractionMixin
 from app.features.memory.service.conversation_summary import ConversationSummaryMixin
 from app.features.memory.service.consolidation import ConsolidationMixin
 from app.features.memory.service.oracle_recovery import OracleRecoveryMixin
+from app.features.memory.service.deletion import DeletionMixin
 from app.features.memory.service.constants import (  # noqa: F401  (re-exported; were defined here)
     _TRIVIAL_TURN_PATTERN,
     _EXTRACTION_SYSTEM_PROMPT,
@@ -56,6 +57,7 @@ class MemoryManager(
     ConversationSummaryMixin,
     ConsolidationMixin,
     OracleRecoveryMixin,
+    DeletionMixin,
 ):
     """Coordinates episodic memory operations.
     

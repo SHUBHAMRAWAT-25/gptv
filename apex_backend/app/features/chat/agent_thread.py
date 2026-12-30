@@ -34,6 +34,7 @@ from app.features.pdf_summarizer import (
     SummarizerUnavailable,
     attached_pdf_names,
     build_followup_context,
+    is_pdf_summary_hint,
     wants_pdf_summary,
 )
 try:  # Knowledge Base (KNOWLEDGE_BASE_ENABLED, default off); light import, no side effects
@@ -63,13 +64,15 @@ _CONTENT_ANALYSIS_TOOL_CATEGORIES = {"pdf", "excel", "word", "csv", "html", "cod
 from app.features.memory.chat_hooks import (
     _bind_past_conversation_search,
     _build_memory_context_sync,
+    _conversation_consent_enabled,
+    _conversation_consent_services,
     _drop_offer_exchange,
     _ingest_turn_sync,
     _past_context_offer_sync,
     _past_context_question_result,
     _past_context_reply_sync,
 )
-from app.features.memory.search import past_context
+from app.features.memory.search import conversation_consent, past_context
 from app.features.chat.helpdesk import _instruction_is_helpdesk_rag
 from app.features.chat.instruction import (
     SLIDE_INTENT_PATTERN,
@@ -112,6 +115,28 @@ def _past_context_offer_allowed(instruction: ChatInstruction) -> bool:
     if _explicit_files_in_request(instruction) or getattr(instruction, "ppt_options", None):
         return False
     return (instruction.hint or "").strip().lower() != "image summary"
+
+
+def _earlier_chats_allowed(instruction: ChatInstruction, store: FileStore) -> bool:
+    """One consent per conversation: normal chat and file questions only.
+
+    The special modes (deck, meeting notes, research, helpdesk, Knowledge
+    Base, PDF / image summary) neither ask nor use earlier chats.
+    """
+    hint = (instruction.hint or "").strip()
+    return not (
+        getattr(instruction, "ppt_options", None)
+        or instruction.mode == "research"
+        or instruction.detailed is True
+        or hint.lower() == "image summary"
+        or "CONTROL_KEY-mom" in hint
+        or is_pdf_summary_hint(hint)
+        or wants_knowledge_base(hint)
+        or _instruction_is_helpdesk_rag(instruction)
+        or _wants_ppt_generation(
+            instruction.message.text or "", mode_hint=instruction.mode or "", action_hint=hint, store=store)
+    )
+
 
 def _run_agent_thread(
     instruction: ChatInstruction,
@@ -196,13 +221,29 @@ def _run_agent_thread(
         # request settings as then); unsure -> ask once more; anything else ->
         # the offer is dropped and this message is handled as usual.
         _temporary_chat = bool(instruction.temporary_chat or redis_store.is_temporary_chat_mode())
-        _past = _past_context_reply_sync(
-            login_id=instruction.login_id,
-            conversation_id=tid,
-            message=instruction.message.text or "",
-            profile_access=profile_access,
-            temporary_chat=_temporary_chat,
-        )
+        # PAST_CONTEXT_CONVERSATION_CONSENT_ENABLED: one consent per
+        # conversation (memory/search/conversation_consent.py) instead of one
+        # per offer. _consent is None when earlier chats may not be used.
+        _one_consent = _conversation_consent_enabled()
+        _consent = _pending_chats = None
+        _plain_chat = _one_consent and _earlier_chats_allowed(instruction, store)
+        if _one_consent:
+            _past = None
+            if _plain_chat:
+                _consent = _conversation_consent_services(
+                    instruction.login_id, tid, profile_access, _temporary_chat)
+            if _consent is not None:
+                _past = conversation_consent.handle_reply(
+                    _consent, instruction.login_id, tid, instruction.message.text or "",
+                    instruction.message.message_id or "")
+        else:
+            _past = _past_context_reply_sync(
+                login_id=instruction.login_id,
+                conversation_id=tid,
+                message=instruction.message.text or "",
+                profile_access=profile_access,
+                temporary_chat=_temporary_chat,
+            )
         if _past is not None and _past.ask:
             _ask_about_past_context(_past.ask, _past.reply_text, instruction, tid, q)
             return
@@ -215,6 +256,10 @@ def _run_agent_thread(
             history = _drop_offer_exchange(
                 history, (_past.offer_question, past_context.UNSURE_QUESTION)
             )
+        elif _consent is not None:
+            # Searches while the profile loads below.
+            _pending_chats = conversation_consent.start_turn(
+                _consent, instruction.login_id, tid, instruction.message.text or "", history)
 
         user_query = instruction.message.text
 
@@ -311,7 +356,29 @@ def _run_agent_thread(
         # help with this message (keyword prefilter + model judge), end the
         # turn with a question to the user instead of answering. Summaries the
         # user already agreed to in this conversation come back without asking.
-        if _past is None and _past_context_offer_allowed(instruction):
+        if _one_consent:
+            if _pending_chats is not None:
+                _past = conversation_consent.finish_turn(
+                    _consent, _pending_chats, instruction.login_id, tid,
+                    memory_context=_memory_system_prompt or "",
+                    may_ask=_past_context_offer_allowed(instruction),
+                    message_id=instruction.message.message_id or "",
+                    settings={
+                        "hint": instruction.hint,
+                        "mode": instruction.mode,
+                        "detailed": instruction.detailed,
+                    },
+                    on_thinking=lambda text: q.put(("thinking", {"step": text})),
+                )
+                if _past.ask:
+                    _ask_about_past_context(_past.ask, user_query or "", instruction, tid, q)
+                    return
+            _extra = [conversation_consent.PEOPLE_RULE, conversation_consent.PAST_RULE] if _plain_chat else []
+            _extra.append(getattr(_past, "note", ""))
+            if _past is not None and _past.summaries:
+                _extra += [conversation_consent.DETAIL_RULE, _past.details]
+            intent_system = "\n\n".join(part for part in (intent_system, *_extra) if part)
+        elif _past is None and _past_context_offer_allowed(instruction):
             _past = _past_context_offer_sync(
                 login_id=instruction.login_id,
                 conversation_id=tid,

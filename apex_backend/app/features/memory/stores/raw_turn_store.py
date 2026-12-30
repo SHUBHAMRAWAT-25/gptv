@@ -9,6 +9,8 @@ only ever reads what the backend itself stored.
 Redis keys (expire redis_conversation_ttl_s after the last turn):
   memturns:{login}:{conversation}   list of JSON {"ts", "user", "assistant"}
   memturns:index:{login}            sorted set: conversation -> last turn ts
+  memdeleted:{login}                set of conversations the user deleted (no expiry:
+                                    Oracle copies never expire either)
 
 Oracle keeps every turn, so a conversation missing here is read from there.
 
@@ -33,6 +35,10 @@ def turns_key(login_id: str, conversation_id: str) -> str:
 
 def index_key(login_id: str) -> str:
     return f"{TURNS_PREFIX}index:{login_id}"
+
+
+def deleted_key(login_id: str) -> str:
+    return f"memdeleted:{login_id}"
 
 
 def _text(value: Any) -> str:
@@ -82,6 +88,24 @@ class RawTurnStore:
             return True
         except Exception:
             return False
+
+    # -- deleted conversations (service/deletion.py) ----------------------
+
+    async def forget(self, login_id: str, conversation_id: str) -> None:
+        """Mark a conversation deleted and drop its turns. Raises when Redis fails."""
+        def work() -> None:
+            pipe = self._redis_factory().pipeline()
+            pipe.sadd(deleted_key(login_id), conversation_id)
+            pipe.delete(turns_key(login_id, conversation_id))
+            pipe.zrem(index_key(login_id), conversation_id)
+            pipe.execute()
+
+        await self._run(work)
+
+    async def deleted_conversations(self, login_id: str) -> set:
+        """Ids of the conversations the user deleted. Raises when Redis fails."""
+        members = await self._run(lambda: self._redis_factory().smembers(deleted_key(login_id)))
+        return {_text(m) for m in members or ()}
 
     # -- reads ----------------------------------------------------------
 

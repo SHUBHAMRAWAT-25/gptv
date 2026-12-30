@@ -184,6 +184,18 @@ class EpisodicMemoryConfig:
     past_context_max_candidates: int = 5      # summaries shown to the judge
     past_context_offer_ttl_s: int = 86400     # an unanswered offer expires
     past_context_choice_ttl_s: int = 2592000  # agreed/refused, per conversation
+    # One consent per conversation (conversation_consent.py), replacing the
+    # per-offer consent above: profile and current chat first, one question at
+    # most, then on/off until the user says otherwise; earlier chats are found
+    # by meaning. Needs past_context_offer_enabled.
+    past_context_conversation_consent_enabled: bool = True
+    # Similarity (cosine, bge-m3) for an earlier chat to be considered / to be
+    # worth the one question (the model must then also pick it).
+    past_context_min_similarity: float = 0.45
+    past_context_ask_similarity: float = 0.50
+    # Raw messages of the chosen chats added next to their summaries, closest
+    # to the question first (characters for all chats together).
+    past_context_detail_max_chars: int = 8000
 
     # Skip episodic extraction for turns whose "analysis" may be fabricated:
     # files attached but no content-reading tool actually ran, or the
@@ -486,6 +498,7 @@ class EpisodicMemoryConfig:
             ("raw_turn_search_max_chars", "RAW_TURN_SEARCH_MAX_CHARS"),
             ("raw_turn_redis_max_turns", "RAW_TURN_REDIS_MAX_TURNS"),
             ("past_context_max_candidates", "PAST_CONTEXT_MAX_CANDIDATES"),
+            ("past_context_detail_max_chars", "PAST_CONTEXT_DETAIL_MAX_CHARS"),
             ("past_context_offer_ttl_s", "PAST_CONTEXT_OFFER_TTL_S"),
             ("past_context_choice_ttl_s", "PAST_CONTEXT_CHOICE_TTL_S"),
             ("oracle_recovery_interval_s", "ORACLE_RECOVERY_INTERVAL_S"),
@@ -497,6 +510,15 @@ class EpisodicMemoryConfig:
         self.past_context_offer_enabled = self._bool_env(
             "PAST_CONTEXT_OFFER_ENABLED", default=self.past_context_offer_enabled
         )
+        self.past_context_conversation_consent_enabled = self._bool_env(
+            "PAST_CONTEXT_CONVERSATION_CONSENT_ENABLED",
+            default=self.past_context_conversation_consent_enabled,
+        )
+        for attr, env_name in (
+            ("past_context_min_similarity", "PAST_CONTEXT_MIN_SIMILARITY"),
+            ("past_context_ask_similarity", "PAST_CONTEXT_ASK_SIMILARITY"),
+        ):
+            setattr(self, attr, float(os.environ.get(env_name, str(getattr(self, attr)))))
         self.past_context_min_keyword_score = float(
             os.environ.get(
                 "PAST_CONTEXT_MIN_KEYWORD_SCORE",

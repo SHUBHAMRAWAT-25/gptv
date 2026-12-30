@@ -8,7 +8,7 @@ import type { NextRequest } from "next/server";
  *   If unset, uses NODE_ENV (`production` → production, else development).
  * - WFA_DEV_IMPERSONATION: `1`/`true`/`yes` to allow cookie-based user override;
  *   `0`/`false`/`no` to disable. In **production** this is always treated as **off** for security.
- * - APEX_ENFORCE_IDAM_APIS: `1`/`true` force IDAM feature checks on API routes when IDAM URL is set
+ * - APEX_ENFORCE_IDAM_APIS: `1`/`true` force IDAM feature checks on API routes, `0`/`false` turn them off
  *   (default: on in production, off in development unless set to 1).
  * - JWT_CLOCK_TOLERANCE_SECONDS: number (default 90 prod, 120 dev) — max skew for exp/nbf.
  */
@@ -89,17 +89,19 @@ export function getProxyUserForRequest(request: NextRequest): string {
 }
 
 /**
- * When true, sensitive API routes reject requests if IDAM denies the feature.
- * Default: production or staging = on when IDAM URL is set; development = off unless APEX_ENFORCE_IDAM_APIS=1.
+ * When true, sensitive API routes reject requests unless IDAM allows the feature
+ * (an unset IDAM URL counts as not allowed).
+ * Default: production or staging = on; development = off unless APEX_ENFORCE_IDAM_APIS=1.
  */
 export function enforceServerSideIdamFeatures(): boolean {
   if (envFlagFalse("APEX_ENFORCE_IDAM_APIS")) {
     return false;
   }
-  const idamBase = (process.env.NEXT_PUBLIC_API_BASE_URL_IDAM || "").trim();
-  if (!idamBase) {
-    return false;
-  }
+  // OLD: enforcement was off when no IDAM URL was set.
+  // const idamBase = (process.env.NEXT_PUBLIC_API_BASE_URL_IDAM || "").trim();
+  // if (!idamBase) {
+  //   return false;
+  // }
   if (isProduction() || isStaging()) {
     return true;
   }

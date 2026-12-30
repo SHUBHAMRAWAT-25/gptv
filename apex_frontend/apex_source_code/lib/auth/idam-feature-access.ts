@@ -3,8 +3,9 @@
  * that match {@link featuresData} `id` values in Header (e.g. "Helpdesk Chatbot", "Marketplace", "drhp").
  * NSEGPT (main chat) and Image Summary are always allowed in the UI (not stored in IDAM).
  * Access Control Logic:
- * - Users with access levels 1 or 2 always see NSEGPT and Image Summary
- * - Users with access level 3 or higher have their permissions checked against AUM_FEATURE_OPTIONS
+ * - NSEGPT and Image Summary are allowed for every user
+ * - Every other feature needs IDAM to respond and AUM_FEATURE_OPTIONS to list it, whatever the
+ *   access level. IDAM not configured, down or failing means not allowed.
  */
 
 export const UNIVERSAL_FEATURE_IDS = new Set<string>(["NSEGPT", "Image Summary"]);
@@ -74,8 +75,11 @@ export function isFeatureAllowedById(
   // Universal features are always accessible
   if (UNIVERSAL_FEATURE_IDS.has(featureId)) return true;
 
-  // If IDAM is skipped (not configured), allow all features
-  if (ctx.skipped) return true;
+  // No answer from IDAM (not configured or unreachable): only universal features
+  if (ctx.skipped) return false;
+  // OLD:
+  // // If IDAM is skipped (not configured), allow all features
+  // if (ctx.skipped) return true;
 
   // Check if feature is explicitly allowed in accessMap
   // This checks the user's AUM_FEATURE_OPTIONS from the database

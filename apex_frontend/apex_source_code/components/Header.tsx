@@ -43,7 +43,8 @@ import { logoutAndRedirect } from "@/lib/auth/client-logout";
 import { getJWTToken } from "@/lib/api/api-client";
 import { getApiConfig } from "@/lib/config";
 import { JWT_FALLBACK_TIMEOUT_MS } from "@/lib/config/constants";
-import { UNIVERSAL_FEATURE_IDS, isFeatureAllowedById } from "@/lib/auth/idam-feature-access";
+// import { UNIVERSAL_FEATURE_IDS, isFeatureAllowedById } from "@/lib/auth/idam-feature-access";
+import { UNIVERSAL_FEATURE_IDS, getFeatureAccess, isFeatureAllowedById } from "@/lib/auth/idam-feature-access";
 import { useElementCssVar } from "@/hooks/use-element-css-var";
 import { useTemporaryChat } from "@/context/TemporaryChatContext";
 
@@ -368,106 +369,116 @@ export function Header({ isSidebarOpen, onToggleSidebar, isScrolledDown = false 
           return;
         }
 
-        // Use the existing /api/user/validation endpoint
-        const response = await fetch(`/api/user/validation`, {
-          method: "GET",
-          headers: { "Content-Type": "application/json" },
-          credentials: "include",
-          cache: "no-store",
-        });
+        // Same rule as FeatureRouteGuard: Helpdesk Chatbot and Marketplace need IDAM to be up
+        // and the feature to be listed in the user's AUM_FEATURE_OPTIONS.
+        const access = await getFeatureAccess();
+        setUserFeatures(
+          Object.keys(featuresConfig)
+            .filter((id) => isFeatureAllowedById(id, access))
+            .map((id) => ({ id, name: id }))
+        );
 
-        const allFeatures = Object.keys(featuresConfig).map((id) => ({
-          id,
-          name: id,
-        }));
+        // OLD: showed every feature when IDAM was down, returned an error, or access level was 1/2.
+        // // Use the existing /api/user/validation endpoint
+        // const response = await fetch(`/api/user/validation`, {
+        //   method: "GET",
+        //   headers: { "Content-Type": "application/json" },
+        //   credentials: "include",
+        //   cache: "no-store",
+        // });
 
-        if (!response.ok) {
-          console.error("Failed to fetch user validation:", response.status);
-          setUserFeatures(allFeatures);
-          return;
-        }
+        // const allFeatures = Object.keys(featuresConfig).map((id) => ({
+        //   id,
+        //   name: id,
+        // }));
 
-        const json = await response.json();
+        // if (!response.ok) {
+        //   console.error("Failed to fetch user validation:", response.status);
+        //   setUserFeatures(allFeatures);
+        //   return;
+        // }
 
-        // IDAM not configured or unreachable: signed-in users see every feature.
-        if (json.success && json.data?.skipped) {
-          setUserFeatures(allFeatures);
-          return;
-        }
+        // const json = await response.json();
 
-        if (json.success && json.data) {
-          // Parse AUM_FEATURE_OPTIONS from validation response
-          const userData = json.data.result?.[0];
-          if (userData) {
-            // Extract access level from user data
-            let accessLevel: number | undefined;
-            if (userData) {
-              const row = userData as Record<string, unknown>;
-              const levelKey = Object.keys(row).find((k) =>
-                k.toUpperCase().includes('ACCESS') ||
-                k.toUpperCase().includes('LEVEL') ||
-                k.toUpperCase().includes('ROLE') ||
-                k.toUpperCase().includes('USER_ROLE')
-              );
-              if (levelKey && typeof row[levelKey] === 'number') {
-                accessLevel = row[levelKey] as number;
-              } else if (levelKey && typeof row[levelKey] === 'string') {
-                const levelStr = (row[levelKey] as string).trim();
-                if (levelStr) {
-                  const levelNum = parseInt(levelStr, 10);
-                  if (!isNaN(levelNum)) {
-                    accessLevel = levelNum;
-                  }
-                }
-              }
-            }
+        // // IDAM not configured or unreachable: signed-in users see every feature.
+        // if (json.success && json.data?.skipped) {
+        //   setUserFeatures(allFeatures);
+        //   return;
+        // }
 
-            // Access level-based logic:
-            // - Access levels 1 or 2: always show all features
-            // - Access level 3 or higher: check AUM_FEATURE_OPTIONS permissions
-            // - No access level: check AUM_FEATURE_OPTIONS permissions (backward compatibility)
-            if (accessLevel === 1 || accessLevel === 2) {
-              // Users with level 1 or 2 can access all features
-              const allFeatures = Object.keys(featuresConfig).map(id => ({
-                id: id,
-                name: id
-              }));
-              setUserFeatures(allFeatures);
-              return;
-            }
+        // if (json.success && json.data) {
+        //   // Parse AUM_FEATURE_OPTIONS from validation response
+        //   const userData = json.data.result?.[0];
+        //   if (userData) {
+        //     // Extract access level from user data
+        //     let accessLevel: number | undefined;
+        //     if (userData) {
+        //       const row = userData as Record<string, unknown>;
+        //       const levelKey = Object.keys(row).find((k) =>
+        //         k.toUpperCase().includes('ACCESS') ||
+        //         k.toUpperCase().includes('LEVEL') ||
+        //         k.toUpperCase().includes('ROLE') ||
+        //         k.toUpperCase().includes('USER_ROLE')
+        //       );
+        //       if (levelKey && typeof row[levelKey] === 'number') {
+        //         accessLevel = row[levelKey] as number;
+        //       } else if (levelKey && typeof row[levelKey] === 'string') {
+        //         const levelStr = (row[levelKey] as string).trim();
+        //         if (levelStr) {
+        //           const levelNum = parseInt(levelStr, 10);
+        //           if (!isNaN(levelNum)) {
+        //             accessLevel = levelNum;
+        //           }
+        //         }
+        //       }
+        //     }
 
-            // For access level 3+ or no access level, check AUM_FEATURE_OPTIONS
-            if (userData && userData.AUM_FEATURE_OPTIONS) {
-              const featureOptions = userData.AUM_FEATURE_OPTIONS;
-              const menuIds = featureOptions.split(',').map(id => id.trim()).filter(id => id);
+        //     // Access level-based logic:
+        //     // - Access levels 1 or 2: always show all features
+        //     // - Access level 3 or higher: check AUM_FEATURE_OPTIONS permissions
+        //     // - No access level: check AUM_FEATURE_OPTIONS permissions (backward compatibility)
+        //     if (accessLevel === 1 || accessLevel === 2) {
+        //       // Users with level 1 or 2 can access all features
+        //       const allFeatures = Object.keys(featuresConfig).map(id => ({
+        //         id: id,
+        //         name: id
+        //       }));
+        //       setUserFeatures(allFeatures);
+        //       return;
+        //     }
 
-              // Call Next.js API wrapper to get feature names
-              // This ensures the request goes through Next.js instead of direct backend access
-              const featuresResponse = await fetch(`/api/user/features`, {
-                method: "GET",
-                headers: { "Content-Type": "application/json" },
-                credentials: "include",
-                cache: "no-store",
-              });
+        //     // For access level 3+ or no access level, check AUM_FEATURE_OPTIONS
+        //     if (userData && userData.AUM_FEATURE_OPTIONS) {
+        //       const featureOptions = userData.AUM_FEATURE_OPTIONS;
+        //       const menuIds = featureOptions.split(',').map(id => id.trim()).filter(id => id);
 
-              if (featuresResponse.ok) {
-                const featuresData = await featuresResponse.json();
-                setUserFeatures(featuresData.data?.features || []);
-                return;
-              }
+        //       // Call Next.js API wrapper to get feature names
+        //       // This ensures the request goes through Next.js instead of direct backend access
+        //       const featuresResponse = await fetch(`/api/user/features`, {
+        //         method: "GET",
+        //         headers: { "Content-Type": "application/json" },
+        //         credentials: "include",
+        //         cache: "no-store",
+        //       });
 
-              // Fallback: if IDAM service unavailable, use menu IDs directly
-              // This assumes menu IDs match feature IDs in the frontend
-              const accessibleFeatures = menuIds.map(id => ({
-                id: id,
-                name: id
-              }));
-              setUserFeatures(accessibleFeatures);
-              return;
-            }
-          }
-        }
-        setUserFeatures([]);
+        //       if (featuresResponse.ok) {
+        //         const featuresData = await featuresResponse.json();
+        //         setUserFeatures(featuresData.data?.features || []);
+        //         return;
+        //       }
+
+        //       // Fallback: if IDAM service unavailable, use menu IDs directly
+        //       // This assumes menu IDs match feature IDs in the frontend
+        //       const accessibleFeatures = menuIds.map(id => ({
+        //         id: id,
+        //         name: id
+        //       }));
+        //       setUserFeatures(accessibleFeatures);
+        //       return;
+        //     }
+        //   }
+        // }
+        // setUserFeatures([]);
       } catch (error) {
         console.error("Error fetching user features:", error);
         setUserFeatures([]);

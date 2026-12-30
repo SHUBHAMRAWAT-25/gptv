@@ -12,7 +12,15 @@ export async function getServerFeatureAccess(
   inputOverride: string | null = null
 ): Promise<FeatureAccessContext> {
   const input = resolveIdamInputString(request, inputOverride);
-  const r = await fetchIdamValidationJson(input);
+  let r: Awaited<ReturnType<typeof fetchIdamValidationJson>>;
+  try {
+    r = await fetchIdamValidationJson(input);
+  } catch {
+    // IDAM unreachable: only universal features are allowed
+    return { skipped: true, accessMap: {} };
+  }
+  // OLD:
+  // const r = await fetchIdamValidationJson(input);
   if (r.ok === false) {
     return { skipped: false, accessMap: {} };
   }
@@ -36,7 +44,8 @@ export function forbiddenFeatureResponse(featureId: string): NextResponse {
 
 /**
  * Returns a 403 NextResponse if IDAM denies the feature; otherwise null.
- * No-op when enforcement is off (typical local dev) or IDAM is not configured.
+ * Also denies when IDAM is not configured or unreachable.
+ * No-op when enforcement is off (typical local dev).
  */
 export async function assertFeatureAllowed(
   request: NextRequest,

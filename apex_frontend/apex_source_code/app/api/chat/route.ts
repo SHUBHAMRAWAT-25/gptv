@@ -3,6 +3,7 @@ import { API_PATHS, DEFAULT_LOGIN_ID, NULL_SESSION_UUID } from '@/lib/config/con
 import { randomUUID } from 'crypto';
 import { isPptBgStyle, isPptLayoutBias } from '@/lib/ppt-design-options';
 import { requireJWT, getJWTFromRequest } from '@/lib/auth/jwt-middleware';
+import { assertFeatureAllowed } from '@/lib/server/require-feature';
 import { sanitizeForLogging } from '@/lib/api/api-client';
 import { resolveApexBackendBaseUrl, resolveHelpdeskBaseUrl } from '@/lib/api/backend-url';
 import { chatRateLimiter, withTrafficControl, createHighTrafficResponse } from '@/lib/api/traffic-control';
@@ -173,6 +174,14 @@ export async function POST(request: NextRequest) {
 
     // Determine which backend URL to use based on tool_id
     const isHelpdesk = tool_id === 'helpdesk_qa';
+    // Helpdesk needs IDAM access. The Apex backend also sends document_qa and
+    // hint=helpdesk_qa to the helpdesk service, so those are checked too.
+    const toolKey = String(tool_id ?? '').trim().toLowerCase();
+    const hintKey = String(hint ?? '').trim().toLowerCase();
+    if (toolKey === 'helpdesk_qa' || toolKey === 'document_qa' || hintKey === 'helpdesk_qa') {
+      const denied = await assertFeatureAllowed(request, 'Helpdesk Chatbot');
+      if (denied) return denied;
+    }
     // Route to helpdesk backend for helpdesk queries, otherwise use main Apex backend
     const helpdeskBaseUrl = resolveHelpdeskBaseUrl();
     const backendUrl = isHelpdesk ? `${helpdeskBaseUrl}/api/chat` : API_PATHS.chat;

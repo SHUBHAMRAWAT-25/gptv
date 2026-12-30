@@ -3,6 +3,7 @@
 Moved out of dal.py unchanged. OracleDAL inherits this class.
 """
 
+import asyncio
 import logging
 import time
 from typing import Any, Dict, List, Optional
@@ -882,6 +883,21 @@ class TurnRowsMixin:
                 )
                 return 0
     
+    async def forget_conversation(self, login_id: str, conversation_id: str) -> None:
+        """Delete a conversation's turns, summaries and state in one transaction.
+
+        Raises on failure (nothing is then deleted).
+        """
+        def work(cursor: Any) -> None:
+            for table in (self.TABLE_NAME, self.EPISODIC_SUMMARIES_TABLE, self.CONVERSATION_STATE_TABLE):
+                cursor.execute(
+                    f"DELETE FROM {table} WHERE LOGIN_ID = :login_id "
+                    "AND CONVERSATION_ID = :conversation_id",
+                    {"login_id": login_id, "conversation_id": conversation_id},
+                )
+
+        await asyncio.to_thread(self._run_summary_tx, work)
+
     async def delete_by_hash(
         self, content_hash: str, login_id: str
     ) -> int:

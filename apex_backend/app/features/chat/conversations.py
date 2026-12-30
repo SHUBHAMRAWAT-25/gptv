@@ -10,7 +10,7 @@ import re
 from typing import Any, Dict, List
 
 import redis
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, BackgroundTasks, Query, Request
 from fastapi.responses import JSONResponse
 from app.core.logging.structured_logging import get_logger, request_id_var
 from app.shared import redis_store
@@ -181,9 +181,42 @@ async def load_conversation(request: Request, _param: str = ""):
 
 # ── Delete ───────────────────────────────────────────────────────────────────
 
+def _memory_owner(request: Request, body_login_id: str, stored_owner: str) -> str:
+    """Whose memory of the conversation may be deleted; "" when that is not certain.
+
+    With auth on only the signed-in user's own; otherwise the login the
+    conversation was saved for (or, in trusted local development, the body's).
+    """
+    from app.core.auth.jwt_auth import is_auth_enabled
+    from app.features.chat.admission import (
+        _bearer_payload_from_http_request,
+        _dev_trust_body_user_for_profile,
+    )
+
+    if is_auth_enabled():
+        sub = str((_bearer_payload_from_http_request(request) or {}).get("sub") or "").strip()
+        return sub if not stored_owner or stored_owner == sub else ""
+    if stored_owner:
+        return stored_owner
+    return body_login_id if _dev_trust_body_user_for_profile() else ""
+
+
+def _forget_conversation_memory(login_id: str, conversation_id: str) -> None:
+    """Remove the memory copy too, so a deleted chat cannot resurface in answers."""
+    from app.features.memory.runtime import get_memory_manager
+
+    mm = get_memory_manager()
+    if mm is None:
+        return
+    try:
+        mm.run_coroutine_threadsafe(mm.forget_conversation(login_id, conversation_id), timeout=60)
+    except Exception as exc:
+        logger.warning("delete_conversation memory cleanup failed: %s", type(exc).__name__)
+
+
 @router.post("/delete-conversation/{_param}")
 @router.post("/delete-conversation")
-async def delete_conversation(request: Request, _param: str = ""):
+async def delete_conversation(request: Request, background: BackgroundTasks, _param: str = ""):
     req_id = request_id_var.get(None) or "-"
     try:
         body = await request.json()
@@ -200,10 +233,16 @@ async def delete_conversation(request: Request, _param: str = ""):
             "message": "converse_id is required.",
             "request_id": req_id,
         })
+    converse_id = converse_id.strip()
+    stored_owner = ""
     try:
-        redis_store.delete_conversation(converse_id.strip())
+        stored_owner = str(redis_store.get_redis().hget(f"conv:{converse_id}", "login_id") or "").strip()
+        redis_store.delete_conversation(converse_id)
     except redis.RedisError as exc:
         logger.error("delete_conversation Redis error: %s", exc)
+    owner = _memory_owner(request, str(body.get("login_id") or "").strip(), stored_owner)
+    if owner:
+        background.add_task(_forget_conversation_memory, owner, converse_id)
     return {"success": True}
 
 

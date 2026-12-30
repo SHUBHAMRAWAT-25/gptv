@@ -160,6 +160,15 @@ Frontend: `app/api/image-generation/launch/route.ts` (JWT proxy, `no-store`) and
 `IMAGE_GEN_REDIRECT_URL` when no link comes back. With `"sso": false` the bubble behaves exactly as before.
 Locally the backend's `APEX_JWT_SECRET` must equal the frontend's `JWT_SECRET`: this route checks the JWT even with auth off.
 
+### One consent per conversation — `apex_backend/app/features/memory/search/conversation_consent.py` (`PAST_CONTEXT_CONVERSATION_CONSENT_ENABLED`, default off)
+Whether a chat turn may use the user's earlier chats. The profile (user summary) and the current chat come first and never need consent.
+Otherwise the AI asks at most once per conversation; "yes" = on for the whole conversation, "no"/ignored = off, and only the user switches it afterwards ("check our old chats", "stop using old chats").
+Earlier chats are found by meaning (`MemoryManager.find_past_chats_by_meaning`: Qdrant summaries + messages; latest summaries when Qdrant is down), then one short LLM check decides. A chosen chat goes in as its summary plus its raw messages closest to the question (`load_past_chat_details`, `past_chat_details.py`: Redis first, Oracle when Redis lacks part of the chat). The chats used last (`past_ctx:in_use:…`) are offered to the check again on the next messages, so follow-ups ("what did I do there?") keep their subject; of a long summary the check sees the part closest to the question. `PAST_RULE` (every plain-chat turn) forbids inventing what the user did. Normal chat and file questions only (`agent_thread.py::_earlier_chats_allowed`).
+Off: `past_context.py` handles consent per offer, as before. Needs `PAST_CONTEXT_OFFER_ENABLED`. Tuning: `PAST_CONTEXT_MIN_SIMILARITY` (0.45), `PAST_CONTEXT_ASK_SIMILARITY` (0.50), `PAST_CONTEXT_MAX_CANDIDATES`, `PAST_CONTEXT_DETAIL_MAX_CHARS` (8000), `PAST_CONTEXT_CHOICE_TTL_S`.
+Tests: `tests/test_conversation_consent.py`; against the real models: `CONSENT_LIVE_TESTS=1 pytest tests/test_conversation_consent_live.py` (run it after changing the LLM, the embedding model or `CHECK_PROMPT`).
+
+**Deleting a chat** (always on, no flag) also removes its memory copies: `/delete-conversation` → `memory/service/deletion.py::forget_conversation` (Redis, Qdrant, Oracle with retry). Deleted ids stay in Redis `memdeleted:{login}` so leftovers are never read. Profile facts are kept.
+
 ### External dependencies (all configured in `llm.env`)
 LLM (OpenAI-compatible: on-prem vLLM/Qwen, Ollama, Groq) · VLM · Redis (required for chat — `/chat` returns 503 without it) ·
 Oracle (audit, feedback, memory, marketplace, IDAM) · Qdrant + embeddings service (memory, knowledge base) · reranker (knowledge base) · nseindia.com (knowledge base sync only) · OCR service · PDF summarizer service ·
@@ -183,7 +192,7 @@ Helpdesk QA service · email splitter API · image-gen provider.
 | `lib/chat-stream-handler.ts`, `chat-routing.ts`, `chat-types.ts`, `chat-storage.ts` | Stream parsing, mode/detailed normalisation, types, local storage. |
 | `lib/intent-prompts.ts` | Mirror of backend `intent_prompts.py`. |
 | `lib/config.ts` + `config/settings.yaml` | UI config (env vars override YAML). |
-| `lib/idam-feature-access.ts`, `lib/feature-visibility.ts`, `components/FeatureRouteGuard.tsx` | Per-user feature access from IDAM `AUM_FEATURE_OPTIONS`. `UNIVERSAL_FEATURE_IDS` always visible. |
+| `lib/idam-feature-access.ts`, `lib/feature-visibility.ts`, `components/FeatureRouteGuard.tsx` | Per-user feature access from IDAM `AUM_FEATURE_OPTIONS`. `UNIVERSAL_FEATURE_IDS` always visible; Helpdesk Chatbot and Marketplace only when IDAM responds and `AUM_FEATURE_OPTIONS` lists them (fail closed; API routes too via `lib/server/require-feature.ts`). |
 | `lib/traffic-control*.ts`, `high-traffic-handler.ts` | Client/server rate limiting & circuit breaker (`RATE_LIMIT_*`, `CIRCUIT_BREAKER_*`). |
 | `lib/saml*.ts`, `lib/ldap/`, `lib/jwt*.ts`, `actions/` | Auth (SAML / LDAP / JWT). |
 | `lib/server/jwt-subject.ts` | Signed-in user (LDAP session cookie, else proxy header) → backend token `sub`; must equal the `user` sent to `/chat`. |
@@ -253,6 +262,7 @@ and the app must behave exactly as before when it is off.
 | `APEX_AUDIT_ENABLED`, `FEATURE_AUDIT_ENABLED` | – | audit logging |
 | `SEMANTIC_SEARCH_ENABLED` | on | episodic memory master switch |
 | `SUMMARY_ENABLED`, `SUMMARY_HYBRID_ENABLED`, `CONVERSATION_SUMMARY_HYBRID_ENABLED`, `RAW_TURN_SEARCH_ENABLED`, `PAST_CONTEXT_OFFER_ENABLED`, `MEMORY_*_ENABLED`, `DEGRADATION_ENABLED` | mixed | memory sub-features (`episodic_memory/config.py`) |
+| `PAST_CONTEXT_CONVERSATION_CONSENT_ENABLED` (+ `PAST_CONTEXT_MIN_SIMILARITY`, `PAST_CONTEXT_ASK_SIMILARITY`) | off | one consent per conversation for earlier chats, profile first, search by meaning |
 | `LLM_CIRCUIT_BREAKER_ENABLED` | – | LLM client breaker |
 | `IMAGE_GEN_STUB`, `IMAGE_GEN_REDIRECT_URL` | – | image gen stub / external link for the bubble |
 | `IMAGE_GEN_SSO_ENABLED` (+ `IMAGE_GEN_SSO_SECRET`, `IMAGE_GEN_SSO_URL`) | off | `POST /image-generation/launch`, `sso` in `/image-generation/status`: bubble opens the Image Studio signed in |

@@ -3,6 +3,7 @@
 Moved out of manager.py unchanged. MemoryManager inherits this class.
 """
 
+import asyncio
 import logging
 import json
 import time
@@ -15,6 +16,8 @@ from app.features.memory.service.constants import _STOPWORDS, _WORD_PATTERN
 
 # Same logger as manager.py, so log lines keep their source name.
 logger = logging.getLogger("app.features.memory.service.manager")
+
+EXCERPT_TIMEOUT_S = 2.0   # past chats: then the start of each summary is used instead
 
 
 class RetrievalMixin:
@@ -575,9 +578,13 @@ class RetrievalMixin:
         store = self.raw_turn_store
         hits: List[Dict[str, Any]] = []
         seen = set()
+        try:
+            deleted = await self.deleted_conversation_ids(login_id)
+        except Exception:
+            deleted = set()
 
         def add(turns: List[Dict[str, Any]]) -> None:
-            for turn in rts.rank(turns, keywords):
+            for turn in rts.rank([t for t in turns if t["conversation_id"] not in deleted], keywords):
                 key = (turn["conversation_id"], turn["ts"])
                 if key not in seen and len(hits) < max_turns:
                     seen.add(key)
@@ -723,6 +730,205 @@ class RetrievalMixin:
             source, login_id, len(records), len(candidates),
         )
         return candidates
+
+    async def find_past_chats_by_meaning(
+        self,
+        login_id: str,
+        queries: Sequence[str],
+        current_conversation_id: Optional[str],
+        in_use: Sequence[str] = (),
+    ) -> "tuple[List[Dict[str, Any]], bool]":
+        """Earlier chats of login_id close in meaning to any of the queries.
+
+        Used by conversation_consent.py. Returns (records, ok), best first, at
+        most past_context_max_candidates. A record has conversation_id,
+        summary, snippets (matching messages) and score (cosine similarity).
+        Vectors of both the chat summaries and the single messages are
+        searched, so a detail the summary left out is found too. A long summary
+        also gets an excerpt: its part closest to the queries.
+
+        in_use: chats this conversation already used. They are added (marked
+        in_use) even when the search misses them, so a follow-up such as
+        "what did I do there?" can still be answered from them.
+
+        When Qdrant or the embeddings service is down, the latest summaries
+        are returned with score None (similarity unknown): the model may still
+        pick from them, but they are never enough to ask the user. ok is False
+        when nothing could be looked up at all. Never the current or a deleted
+        conversation. No message text is logged.
+        """
+        from app.features.memory.search import conversation_consent, past_chat_details, past_context
+
+        limit = max(1, int(getattr(self.config, "past_context_max_candidates", 5)))
+        min_score = float(getattr(self.config, "past_context_min_similarity", 0.45))
+        queries = [q for q in dict.fromkeys((q or "").strip() for q in queries) if q]
+        if not queries:
+            return [], True
+        try:
+            excluded = await self.deleted_conversation_ids(login_id)
+        except Exception as exc:
+            logger.warning("[PAST_CONTEXT] deleted chats unknown, not searching: %s", type(exc).__name__)
+            return [], False
+        excluded = set(excluded) | {current_conversation_id or ""}
+
+        hits = await self._past_chat_vector_hits(login_id, queries, current_conversation_id, min_score)
+        if hits is None:
+            try:
+                window = await self._latest_conversation_summaries(login_id, current_conversation_id)
+            except Exception as exc:
+                logger.warning("[PAST_CONTEXT] summary fallback failed: %s", type(exc).__name__)
+                return [], False
+            records = [dict(r, score=None, snippets=[]) for r in window
+                       if r.get("conversation_id") not in excluded and past_context.usable_summary(r)]
+            return await self._with_chats_in_use(login_id, records, {}, in_use, excluded), True
+
+        asked = {" ".join(q.lower().split()) for q in queries}
+        chats: Dict[str, Dict[str, Any]] = {}
+        for hit in sorted(hits, key=lambda h: h.get("similarity_score") or 0.0, reverse=True):
+            conversation_id = hit.get("conversation_id")
+            content = str(hit.get("content") or "").strip()
+            if not conversation_id or conversation_id in excluded or not content:
+                continue
+            is_summary = hit.get("memory_type") == "episodic_summary"
+            if not is_summary and " ".join(content.lower().split()) in asked:
+                continue  # the same question asked before holds no answer
+            chat = chats.setdefault(conversation_id, {
+                "conversation_id": conversation_id, "summary": "", "topic": "", "snippets": [],
+                "score": float(hit.get("similarity_score") or 0.0),
+                "activity_ms": hit.get("timestamp_ms") or 0,
+            })
+            if is_summary:
+                if not chat["summary"] and past_context.usable_summary({"summary": content}):
+                    chat["summary"] = content
+            elif len(chat["snippets"]) < 3 and content not in chat["snippets"]:
+                chat["snippets"].append(content)
+        records = list(chats.values())[:limit]
+        missing = [r["conversation_id"] for r in records if not r["summary"]]
+        if missing:
+            loaded = {s["conversation_id"]: s
+                      for s in await self.load_conversation_summaries(login_id, missing)}
+            for record in records:
+                if record["conversation_id"] in loaded:
+                    record["summary"] = loaded[record["conversation_id"]]["summary"]
+        records = [r for r in records if r["summary"] or r["snippets"]]
+        records = await self._with_chats_in_use(login_id, records, chats, in_use, excluded)
+        try:
+            await asyncio.wait_for(past_chat_details.add_excerpts(
+                records, queries, conversation_consent.CHAT_CHARS, self._embed_or_none), EXCERPT_TIMEOUT_S)
+        except Exception as exc:
+            logger.warning("[PAST_CONTEXT] no summary excerpts: %s", type(exc).__name__)
+        logger.info("[PAST_CONTEXT] search by meaning: %d chat(s)", len(records))
+        return records, True
+
+    async def _with_chats_in_use(
+        self, login_id: str, records: List[Dict[str, Any]], hits: Dict[str, Dict[str, Any]],
+        in_use: Sequence[str], excluded: "set[str]",
+    ) -> List[Dict[str, Any]]:
+        """records plus the chats already in use, which are marked."""
+        in_use = [i for i in dict.fromkeys(in_use) if i not in excluded]
+        have = {r["conversation_id"] for r in records}
+        missing = [i for i in in_use if i not in have]
+        added = []
+        for summary in await self.load_conversation_summaries(login_id, missing) if missing else []:
+            hit = hits.get(summary["conversation_id"]) or {}
+            added.append(dict(summary, score=hit.get("score"), snippets=hit.get("snippets") or []))
+        return [dict(r, in_use=r["conversation_id"] in in_use) for r in [*records, *added]]
+
+    async def _past_chat_vector_hits(
+        self, login_id: str, queries: Sequence[str], current_conversation_id: Optional[str],
+        min_score: float,
+    ) -> Optional[List[Dict[str, Any]]]:
+        """Qdrant hits for the queries; None when vector search is unavailable."""
+        if not (self.config.semantic_search_enabled and self.qdrant_client and self.embeddings_client
+                and self.qdrant_client.is_available):
+            return None
+        try:
+            vectors = await asyncio.gather(
+                *(self.embeddings_client.generate_embedding(q) for q in queries))
+            found = await asyncio.gather(*(
+                self.qdrant_client.search_similar(
+                    query_vector=vector, login_id=login_id,
+                    exclude_conversation_id=current_conversation_id,
+                    top_k=top_k, similarity_threshold=min_score, memory_type=memory_type)
+                for vector in vectors for memory_type, top_k in (("episodic_summary", 8), ("turn", 12))
+            ))
+        except Exception as exc:
+            logger.warning("[PAST_CONTEXT] search by meaning failed: %s", type(exc).__name__)
+            return None
+        if not self.qdrant_client.is_available:
+            return None  # search_similar reports a failure this way, with no hits
+        return [hit for hits in found for hit in hits]
+
+    async def load_past_chat_details(
+        self, login_id: str, records: Sequence[Dict[str, Any]], queries: Sequence[str]
+    ) -> str:
+        """The raw messages of the chosen earlier chats that fit the queries.
+
+        records come from find_past_chats_by_meaning. Redis first; Oracle only
+        for a chat Redis does not hold completely (raw_turns_for_chat). A short
+        chat is given whole; of a long one, the messages closest in meaning to
+        the queries, in their original order. "" when there is nothing.
+        """
+        from app.features.memory.search import past_chat_details as details
+
+        deleted = await self.deleted_conversation_ids(login_id)
+        records = [r for r in records if r.get("conversation_id") not in deleted]
+        if not records:
+            return ""
+        held = await self.raw_turn_store.get_turns(
+            login_id, [r["conversation_id"] for r in records]) or {}
+        budget = max(1000, int(getattr(self.config, "past_context_detail_max_chars", 8000)))
+        share = budget // len(records)
+        blocks, said = [], []
+        for number, record in enumerate(records, 1):
+            turns = await self._raw_turns_for_chat(login_id, record, held.get(record["conversation_id"]))
+            parts = await details.select(turns, queries, record.get("snippets") or [], share, self._embed_or_none)
+            if parts:
+                blocks.append(details.format_chat(number, parts))
+                said += details.own_words(parts)
+        logger.info("[PAST_CONTEXT] raw messages added for %d of %d chat(s)", len(blocks), len(records))
+        return details.format_block(blocks, said)
+
+    async def _raw_turns_for_chat(
+        self, login_id: str, record: Dict[str, Any], held: Optional[List[Dict[str, Any]]]
+    ) -> List[Dict[str, Any]]:
+        """A chat's turns from Redis, or from Oracle when Redis misses some.
+
+        Redis copies expire, so a chat continued later may be held only in
+        part: that shows when a message the search found is not among them.
+        """
+        texts = {t[role].strip() for t in held or [] for role in ("user", "assistant")}
+        if held and all(s.strip() in texts for s in record.get("snippets") or []):
+            return held
+        stored = await self._oracle_turns(login_id, record["conversation_id"])
+        by_time = {t["ts"]: t for t in [*stored, *(held or [])]}
+        return [by_time[ts] for ts in sorted(by_time)]
+
+    async def _embed_or_none(self, texts: Sequence[str]) -> Optional[List[List[float]]]:
+        if not self.embeddings_client:
+            return None
+        gate = asyncio.Semaphore(8)
+
+        async def one(text: str) -> List[float]:
+            async with gate:
+                return await self.embeddings_client.generate_embedding(text)
+        try:
+            return list(await asyncio.gather(*(one(t) for t in texts)))
+        except Exception as exc:
+            logger.warning("[PAST_CONTEXT] embeddings unavailable: %s", type(exc).__name__)
+            return None
+
+    async def _latest_conversation_summaries(
+        self, login_id: str, current_conversation_id: Optional[str]
+    ) -> List[Dict[str, Any]]:
+        """The user's latest conversation summaries (hybrid store, else Oracle)."""
+        if self.conversation_summary_hybrid_enabled:
+            return list((await self.conversation_summary_store.get_window(login_id)).summaries)
+        rows = await self.oracle_dal.list_conversation_summary_candidates(
+            login_id=login_id, exclude_conversation_id=current_conversation_id,
+            limit=self.config.memory_recent_summary_limit)
+        return [{"conversation_id": r.get("conversation_id"), "summary": r.get("summary"),
+                 "topic": r.get("topic"), "activity_ms": r.get("timestamp_ms") or 0} for r in rows]
 
     async def load_conversation_summaries(
         self, login_id: str, conversation_ids: Sequence[str]

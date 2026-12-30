@@ -90,6 +90,10 @@ class IngestMixin:
             )
             return None
 
+        # The user deleted this chat while its answer was being written.
+        if await self._is_deleted_conversation(login_id, conversation_id):
+            return None
+
         # One timestamp for the Redis copy and the Oracle rows of this turn,
         # so the past-conversation search sees the same turn in both.
         turn_ts = int(time.time() * 1000)
