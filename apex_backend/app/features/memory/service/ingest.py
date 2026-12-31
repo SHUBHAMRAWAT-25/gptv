@@ -6,8 +6,9 @@ Moved out of manager.py unchanged. MemoryManager inherits this class.
 import logging
 import asyncio
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 from uuid import uuid4
+from app.features.memory.config import profile_smart_update_enabled
 from app.features.memory.stores.embeddings_client import EmbeddingsServiceError
 from app.features.memory.stores.dal import MemoryEntry, OracleDALError
 
@@ -30,8 +31,12 @@ class IngestMixin:
         confidence: Optional[float] = None,
         temporary_chat: bool = False,
         update_profile: bool = True,
+        previous_exchange: Optional[Dict[str, str]] = None,
     ) -> Optional[str]:
         """Ingest a completed chat turn into episodic memory.
+
+        previous_exchange is the message and answer before this turn, for the
+        profile update (used only with PROFILE_SMART_UPDATE_ENABLED).
 
         update_profile=False skips the user-profile (summary) update, e.g.
         when the caller could not verify that login_id is the user.
@@ -116,6 +121,7 @@ class IngestMixin:
                     ai_message=ai_message,
                     has_unanalyzed_attachments=has_unanalyzed_attachments,
                     confidence=confidence,
+                    **({"previous_exchange": previous_exchange} if previous_exchange else {}),
                 ))
             logger.warning(
                 "=== EPISODIC MEMORY VECTOR INGEST SKIPPED (semantic search disabled) ===",
@@ -216,6 +222,8 @@ class IngestMixin:
             "temporary_chat": temporary_chat,
             "update_profile": update_profile,
         }
+        if previous_exchange:
+            ingest_item["previous_exchange"] = previous_exchange
 
         try:
             logger.info(
@@ -595,11 +603,15 @@ class IngestMixin:
         ai_message: str,
         has_unanalyzed_attachments: bool = False,
         confidence: Optional[float] = None,
+        previous_exchange: Optional[Dict[str, str]] = None,
+        extracted_facts: Optional[List[Dict[str, Any]]] = None,
     ) -> bool:
         """Extract, cache, and persist durable user facts for one turn."""
         if not self.config.summary_enabled:
             return False
-        if self._is_trivial_turn(human_message):
+        if self._is_trivial_turn(human_message) and not self._confirms_a_question(
+            human_message, previous_exchange
+        ):
             return False
         if (
             has_unanalyzed_attachments
@@ -614,6 +626,14 @@ class IngestMixin:
             return False
         from app.features.memory.summaries.user_summary import ProfileOracleUnavailable
 
+        # Only the smart profile update uses these (PROFILE_SMART_UPDATE_ENABLED).
+        extra = {
+            key: value for key, value in (
+                ("previous_exchange", previous_exchange),
+                ("extracted_facts", extracted_facts),
+            ) if value
+        }
+
         # Hybrid store off: an update that found Oracle unreachable is
         # written once Oracle is back (the hybrid store retries its own).
         try:
@@ -622,11 +642,13 @@ class IngestMixin:
                 human_message=human_message,
                 ai_message=ai_message,
                 raise_on_oracle_failure=self._profile_retry_enabled,
+                **extra,
             )
         except ProfileOracleUnavailable as exc:
             await self._queue_profile_retry(
                 login_id, exc, "profile_turn",
-                {"login_id": login_id, "human_message": human_message, "ai_message": ai_message},
+                {"login_id": login_id, "human_message": human_message, "ai_message": ai_message,
+                 **extra},
             )
             # Handled: the extracted-fact fallback must not write a second
             # copy while the queued update is pending.
@@ -639,6 +661,33 @@ class IngestMixin:
                 exc_info=True,
             )
             return False
+
+    @staticmethod
+    def _confirms_a_question(
+        human_message: str, previous_exchange: Optional[Dict[str, str]]
+    ) -> bool:
+        """A bare "yes" that answers the assistant's question (smart profile update)."""
+        if not previous_exchange or not profile_smart_update_enabled():
+            return False
+        from app.features.memory.profile_update.service import answers_a_question
+
+        return answers_a_question(human_message, previous_exchange)
+
+    async def _smart_profile_update(
+        self, item: Dict[str, Any], profile_facts: Optional[List[Dict[str, Any]]] = None
+    ) -> None:
+        """PROFILE_SMART_UPDATE_ENABLED: one update from the model's and the extracted facts."""
+        if not item.get("update_profile", True):
+            return
+        await self._update_user_summary(
+            login_id=item["login_id"],
+            human_message=item["human_message"],
+            ai_message=item["ai_message"],
+            has_unanalyzed_attachments=bool(item.get("has_unanalyzed_attachments")),
+            confidence=item.get("confidence"),
+            previous_exchange=item.get("previous_exchange"),
+            extracted_facts=profile_facts,
+        )
 
     async def _process_ingest(
         self,
@@ -695,7 +744,12 @@ class IngestMixin:
                 "human_message_preview": (human_message or "")[:100]
             }
         )
+        smart_profile = profile_smart_update_enabled()
         if is_trivial:
+            if smart_profile and self._confirms_a_question(
+                human_message, item.get("previous_exchange")
+            ):
+                await self._smart_profile_update(item)
             logger.info(
                 "=== EPISODIC MEMORY INGEST SKIPPED (trivial turn) ===",
                 extra={
@@ -763,8 +817,10 @@ class IngestMixin:
         # User-profile summaries are independent of episodic vector
         # summarization. They are updated after the response and before the
         # next request can retrieve memory.
+        # The smart update runs after the extraction below instead, so both
+        # models' facts are saved together.
         profile_updated = False
-        if item.get("update_profile", True):
+        if item.get("update_profile", True) and not smart_profile:
             profile_updated = await self._update_user_summary(
                 login_id=login_id,
                 human_message=human_message,
@@ -814,11 +870,16 @@ class IngestMixin:
                     "conversation_id": conversation_id
                 }
             )
+            if smart_profile:
+                await self._smart_profile_update(item)
             # When summarization is disabled, skip extraction entirely
             await self._store_raw_turn_embeddings(
                 login_id, conversation_id, human_message, ai_message, temporary_chat
             )
             return
+
+        if smart_profile:
+            await self._smart_profile_update(item, (extraction or {}).get("profile_facts"))
 
         # FINAL DECISION: Store extraction or fall back to raw
         if extraction is not None:
@@ -831,6 +892,7 @@ class IngestMixin:
             )
             if (
                 not profile_updated
+                and not smart_profile
                 and self.config.summary_enabled
                 and item.get("update_profile", True)
             ):

@@ -954,8 +954,14 @@ class UserSummaryService:
         human_message: str,
         ai_message: str,
         raise_on_oracle_failure: bool = False,
+        previous_exchange: Optional[Dict[str, str]] = None,
+        extracted_facts: Optional[List[Dict[str, Any]]] = None,
     ) -> bool:
         """Apply this turn's profile changes to the stored summary.
+
+        previous_exchange and extracted_facts are used only with
+        PROFILE_SMART_UPDATE_ENABLED, which replaces everything below
+        (memory/profile_update).
 
         raise_on_oracle_failure (hybrid store off): raise
         ProfileOracleUnavailable when Oracle cannot be reached to read or
@@ -973,6 +979,18 @@ class UserSummaryService:
         """
         if not human_message or not human_message.strip():
             return False
+
+        from app.features.memory.config import profile_smart_update_enabled
+
+        if profile_smart_update_enabled():
+            from app.features.memory.profile_update.service import update_from_turn
+
+            return await update_from_turn(
+                self, login_id, human_message, ai_message,
+                previous=previous_exchange,
+                extracted_facts=extracted_facts,
+                raise_on_oracle_failure=raise_on_oracle_failure,
+            )
 
         hybrid = self.hybrid_enabled
         if hybrid:

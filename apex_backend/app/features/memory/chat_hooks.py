@@ -24,6 +24,7 @@ from app.core.logging.structured_logging import get_logger, request_id_var
 
 from app.models import ChatInstruction, Message, PptOptions
 from app.features.chat.sse import format_sse
+from app.features.memory.config import profile_smart_update_enabled
 from app.shared.session_manager import session_manager
 from app.shared.storage.artifact_store import artifact_store
 from app.shared import redis_store
@@ -471,6 +472,7 @@ def _ingest_turn_sync(
     confidence: Optional[float] = None,
     temporary_chat: bool = False,
     update_profile: bool = True,
+    history: Optional[List[dict]] = None,
 ) -> None:
     """Ingest a chat turn into episodic memory synchronously (runs in background thread).
 
@@ -483,6 +485,8 @@ def _ingest_turn_sync(
     has_unanalyzed_attachments/confidence let MemoryManager skip summarizing
     turns whose "analysis" the agent likely fabricated (see call site).
     temporary_chat prevents any storage when True.
+    history (the chat before this turn) is read only by the smart profile
+    update (PROFILE_SMART_UPDATE_ENABLED).
     """
     logger.info(
         "=== CHAT INGEST_TURN_SYNC STARTED ===",
@@ -521,6 +525,13 @@ def _ingest_turn_sync(
         return
 
     try:
+        extra = {}
+        if history and profile_smart_update_enabled():
+            from app.features.memory.profile_update.service import previous_exchange
+
+            before = previous_exchange(history)
+            if before:
+                extra["previous_exchange"] = before
         logger.info(
             "=== CHAT CALLING MEMORY_MANAGER INGEST_TURN ===",
             extra={
@@ -539,6 +550,7 @@ def _ingest_turn_sync(
                 confidence=confidence,
                 background=False,
                 update_profile=update_profile,
+                **extra,
             ),
             timeout=10.0,
         )

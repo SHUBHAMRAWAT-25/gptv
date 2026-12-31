@@ -116,6 +116,8 @@ class OracleRecoveryMixin:
                 human_message=payload["human_message"],
                 ai_message=payload["ai_message"],
                 raise_on_oracle_failure=True,
+                **{key: payload[key] for key in ("previous_exchange", "extracted_facts")
+                   if payload.get(key)},
             )
         except ProfileOracleUnavailable as exc:
             if exc.operations:

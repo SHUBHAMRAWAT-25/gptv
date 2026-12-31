@@ -167,6 +167,19 @@ Earlier chats are found by meaning (`MemoryManager.find_past_chats_by_meaning`: 
 Off: `past_context.py` handles consent per offer, as before. Needs `PAST_CONTEXT_OFFER_ENABLED`. Tuning: `PAST_CONTEXT_MIN_SIMILARITY` (0.45), `PAST_CONTEXT_ASK_SIMILARITY` (0.50), `PAST_CONTEXT_MAX_CANDIDATES`, `PAST_CONTEXT_DETAIL_MAX_CHARS` (8000), `PAST_CONTEXT_CHOICE_TTL_S`.
 Tests: `tests/test_conversation_consent.py`; against the real models: `CONSENT_LIVE_TESTS=1 pytest tests/test_conversation_consent_live.py` (run it after changing the LLM, the embedding model or `CHECK_PROMPT`).
 
+### Smart profile update — `apex_backend/app/features/memory/profile_update/` (`PROFILE_SMART_UPDATE_ENABLED`, default off)
+How the user profile (`EM_USER_SUMMARY`) follows new information. The model only lists facts from the user's message; the code decides whether to fill, replace, add or remove. It replaces the add/set/remove/move flow of `summaries/user_summary.py`, which drops a correction when the model picks the wrong operation or finds nothing.
+
+| File | Role |
+|---|---|
+| `prompt.py` | short system prompt generated from `summary_registry` (must stay under 8,192 chars: the LLM client cuts a system prompt to half of `LLM_MAX_TOKENS`) |
+| `facts.py` | checks against the user's own words; refuses guesses, plans, questions, one-off requests, facts about others |
+| `rules.py` | pure save rules per field type, job change (old company and title go to `employment_history`, job details are cleared), merging the two fact sources |
+| `service.py` | one turn: model call, one repair request, facts of the per-turn extraction as second source, save (Redis transaction or Oracle) |
+
+The switch is `profile_smart_update_enabled()` in `memory/config.py`. A replaced value keeps no history. Entry points: `UserSummaryService.update_from_turn`, `ingest.py::_process_ingest` (the update runs after the extraction), `chat_hooks.py::_ingest_turn_sync` (passes the previous exchange, so "yes" and "her name is ..." make sense).
+Log line per turn: `[PROFILE_UPDATE] ... outcomes=[path:code] refused={path:reason}`, never values. Tests: `tests/test_profile_smart_update.py`.
+
 **Deleting a chat** (always on, no flag) also removes its memory copies: `/delete-conversation` → `memory/service/deletion.py::forget_conversation` (Redis, Qdrant, Oracle with retry). Deleted ids stay in Redis `memdeleted:{login}` so leftovers are never read. Profile facts are kept.
 
 ### External dependencies (all configured in `llm.env`)
@@ -263,6 +276,7 @@ and the app must behave exactly as before when it is off.
 | `SEMANTIC_SEARCH_ENABLED` | on | episodic memory master switch |
 | `SUMMARY_ENABLED`, `SUMMARY_HYBRID_ENABLED`, `CONVERSATION_SUMMARY_HYBRID_ENABLED`, `RAW_TURN_SEARCH_ENABLED`, `PAST_CONTEXT_OFFER_ENABLED`, `MEMORY_*_ENABLED`, `DEGRADATION_ENABLED` | mixed | memory sub-features (`episodic_memory/config.py`) |
 | `PAST_CONTEXT_CONVERSATION_CONSENT_ENABLED` (+ `PAST_CONTEXT_MIN_SIMILARITY`, `PAST_CONTEXT_ASK_SIMILARITY`) | off | one consent per conversation for earlier chats, profile first, search by meaning |
+| `PROFILE_SMART_UPDATE_ENABLED` | off | profile updates: the model reports facts, the code decides how to save them (`memory/profile_update/`) |
 | `LLM_CIRCUIT_BREAKER_ENABLED` | – | LLM client breaker |
 | `IMAGE_GEN_STUB`, `IMAGE_GEN_REDIRECT_URL` | – | image gen stub / external link for the bubble |
 | `IMAGE_GEN_SSO_ENABLED` (+ `IMAGE_GEN_SSO_SECRET`, `IMAGE_GEN_SSO_URL`) | off | `POST /image-generation/launch`, `sso` in `/image-generation/status`: bubble opens the Image Studio signed in |

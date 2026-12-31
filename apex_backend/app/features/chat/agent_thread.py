@@ -1071,6 +1071,7 @@ def _run_agent_thread(
                     confidence=_turn_confidence,
                     temporary_chat=instruction.temporary_chat or redis_store.is_temporary_chat_mode(),
                     update_profile=profile_access,
+                    history=history,
                 )
             except Exception as exc:
                 logger.error(

@@ -141,7 +141,7 @@ class EpisodicMemoryConfig:
     # EM_EPISODIC_SUMMARIES is the durable copy written in the background.
     # Off by default. Lock TTL, commit retries, batch size, flush timeout and
     # drain-on-disable are shared with the summary_hybrid_* settings above.
-    conversation_summary_hybrid_enabled: bool = False
+    conversation_summary_hybrid_enabled: bool = True
     # Summaries kept per user (rolling window by conversation activity).
     conversation_summary_cache_limit: int = 20
     # TTL of persisted cached summaries; unpersisted ones never expire.
@@ -561,3 +561,11 @@ class EpisodicMemoryConfig:
         if val is None:
             return default
         return val.strip().lower() in ("1", "true", "yes", "on")
+
+
+def profile_smart_update_enabled() -> bool:
+    """PROFILE_SMART_UPDATE_ENABLED, default off, read at call time.
+
+    On: memory/profile_update decides how profile facts are saved.
+    """
+    return EpisodicMemoryConfig._bool_env("PROFILE_SMART_UPDATE_ENABLED", default=False)
