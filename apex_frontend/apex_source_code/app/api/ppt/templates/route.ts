@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { resolveApexBackendBaseUrl } from '@/lib/api/backend-url';
 import { requireJWT, getJWTFromRequest } from '@/lib/auth/jwt-middleware';
-import { FALLBACK_TEMPLATES, sortTemplates } from '@/lib/ppt-templates';
+import { FALLBACK_TEMPLATES } from '@/lib/ppt-templates';
 import { PptTemplate } from '@/features/presentation/types';
 
 const API_BASE_URL = resolveApexBackendBaseUrl();
@@ -28,7 +28,7 @@ export async function GET(request: NextRequest) {
       console.warn(`[PPT Templates Proxy] Backend returned ${response.status}, using fallbacks`);
       return NextResponse.json({
         version: 1,
-        default: 'nse_corporate',
+        default: 'nse_indigo',
         templates: FALLBACK_TEMPLATES,
         fallback: true,
       });
@@ -63,15 +63,15 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json({
       version: data.version || 1,
-      default: data.default || 'nse_corporate',
-      templates: sortTemplates(templates),
+      default: data.default || 'nse_indigo',
+      templates,
       fallback: false,
     });
   } catch (error) {
     console.warn('[PPT Templates Proxy] Failed to fetch templates from backend, using fallbacks', error);
     return NextResponse.json({
       version: 1,
-      default: 'nse_corporate',
+      default: 'nse_indigo',
       templates: FALLBACK_TEMPLATES,
       fallback: true,
     });

@@ -78,8 +78,8 @@ def test_state_clone_serialization_and_undo_preserve_design():
 def test_background_does_not_replace_explicit_theme(background):
     # Merged Apex: the wizard sends template + bg_style; the backend keeps both as sent.
     from app.models import PptOptions
-    opts = PptOptions(template="nse_corporate", bg_style=background)
-    assert (opts.template, opts.bg_style, pipeline._layout_bias(opts)) == ("nse_corporate", background, "auto")
+    opts = PptOptions(template="nse_blue", bg_style=background)
+    assert (opts.template, opts.bg_style, pipeline._layout_bias(opts)) == ("nse_blue", background, "auto")
 
 
 def test_planner_receives_layout_style_bias(monkeypatch):

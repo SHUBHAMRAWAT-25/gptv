@@ -26,6 +26,7 @@ from pptx.util import Inches, Pt
 
 from . import renderer as _r
 from .state import DeckState
+from .header_cards import draw_header_cards
 from .themes import Theme
 
 INDIGO = "#302565"
@@ -529,36 +530,11 @@ def render_two_column(slide, data: Dict[str, Any], theme: Theme) -> None:
     add_header(slide, str(data.get("action_title") or ""), theme)
     columns = [c if isinstance(c, dict) else {} for c in (data.get("columns") or [])]
     columns = (columns + [{}, {}])[:2]
-    top = BODY_TOP
-    height = BODY_BOTTOM - top
-    band_h = Inches(0.7)
-    for i, col in enumerate(columns):
-        accent = (TEAL, PURPLE)[i]
-        left = LEFT + i * (COL_W + COL_GAP)
-        _rect(slide, left, top, COL_W, height, LAVENDER, rounded=True, radius=0.03, border=BORDER)
-        _rect(slide, left, top, COL_W, band_h, accent)
-        _text(
-            slide, left + Inches(0.3), top, COL_W - Inches(2.4), band_h,
-            str(col.get("header") or f"Option {i + 1}"), theme,
-            size=20, color="#FFFFFF", bold=True, font=theme.title_font,
-            anchor=MSO_ANCHOR.MIDDLE, min_size=13,
-        )
-        tag = str(col.get("tag") or "")
-        if tag:
-            _pill(slide, left + COL_W - Inches(0.25), top + Inches(0.19), tag, theme)
-        takeaway = str(col.get("takeaway") or "")
-        list_bottom = top + height - (Inches(1.0) if takeaway else Inches(0.25))
-        _marker_list(
-            slide, [str(x) for x in (col.get("items") or [])], theme,
-            left=left + Inches(0.3), top=top + band_h + Inches(0.3),
-            width=COL_W - Inches(0.6), height=list_bottom - (top + band_h + Inches(0.3)),
-            marker=accent, size=13,
-        )
-        if takeaway:
-            _callout(
-                slide, left + Inches(0.25), top + height - Inches(0.85),
-                COL_W - Inches(0.5), Inches(0.65), takeaway, theme, size=12, fill=LAVENDER_2, bar=accent,
-            )
+    draw_header_cards(slide, [
+        {"header": col.get("header") or f"Option {i + 1}", "items": col.get("items"),
+         "accent": (TEAL, PURPLE)[i], "tag": col.get("tag"), "takeaway": col.get("takeaway")}
+        for i, col in enumerate(columns)
+    ], theme, left=0.55, top=1.7, width=12.23, bottom=6.8, takeaway_fill=LAVENDER_2)
 
 
 def render_four_box(slide, data: Dict[str, Any], theme: Theme, *,
@@ -568,29 +544,11 @@ def render_four_box(slide, data: Dict[str, Any], theme: Theme, *,
     add_header(slide, str(data.get("action_title") or ""), theme)
     quadrants = data.get("quadrants") or {}
     accents = accents or {"tl": TEAL, "tr": PURPLE, "bl": INDIGO, "br": ORANGE}
-    row_gap = Inches(0.25)
-    height = (BODY_BOTTOM - BODY_TOP - row_gap) / 2
-    band_h = Inches(0.5)
-    for idx, key in enumerate(("tl", "tr", "bl", "br")):
-        r, c = divmod(idx, 2)
-        left = LEFT + c * (COL_W + COL_GAP)
-        top = BODY_TOP + r * (height + row_gap)
-        q = quadrants.get(key) or {}
-        accent = accents[key]
-        _rect(slide, left, top, COL_W, height, LAVENDER, rounded=True, radius=0.03, border=BORDER)
-        _rect(slide, left, top, COL_W, band_h, accent)
-        label = str(q.get("label") or (labels_override or {}).get(key) or key.upper())
-        _text(
-            slide, left + Inches(0.25), top, COL_W - Inches(0.5), band_h, label, theme,
-            size=15, color="#FFFFFF", bold=True, font=theme.title_font,
-            anchor=MSO_ANCHOR.MIDDLE, min_size=11,
-        )
-        _marker_list(
-            slide, [str(p) for p in (q.get("points") or [])], theme,
-            left=left + Inches(0.25), top=top + band_h + Inches(0.18),
-            width=COL_W - Inches(0.5), height=height - band_h - Inches(0.3),
-            marker=accent, size=12, max_items=4, max_chars=110,
-        )
+    draw_header_cards(slide, [
+        {"header": (quadrants.get(key) or {}).get("label") or (labels_override or {}).get(key) or key.upper(),
+         "items": (quadrants.get(key) or {}).get("points"), "accent": accents[key]}
+        for key in ("tl", "tr", "bl", "br")
+    ], theme, left=0.55, top=1.7, width=12.23, bottom=6.8, gap=0.3, max_items=4, band=0.48, header_pt=15)
 
 
 def render_swot(slide, data: Dict[str, Any], theme: Theme) -> None:

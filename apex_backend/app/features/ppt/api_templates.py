@@ -40,20 +40,11 @@ def _theme_to_dict(t: Theme) -> Dict[str, Any]:
 
 @router.get("/templates")
 async def get_templates():
-    """Return selectable PPT templates ordered: default first, then nse, consulting, general, dark."""
-    category_order = {"nse": 1, "consulting": 2, "general": 3, "dark": 4}
-    themes = [get_theme(name) for name in SELECTABLE_THEMES]
-
-    def sort_key(t: Theme):
-        is_def = 0 if t.name == DEFAULT_THEME else 1
-        cat_prio = category_order.get(t.category, 99)
-        return (is_def, cat_prio, t.label)
-
-    sorted_themes = sorted(themes, key=sort_key)
+    """Return the selectable PPT templates in display order."""
     payload = {
         "version": 1,
         "default": DEFAULT_THEME,
-        "templates": [_theme_to_dict(t) for t in sorted_themes],
+        "templates": [_theme_to_dict(get_theme(name)) for name in SELECTABLE_THEMES],
     }
     return JSONResponse(
         content=payload,

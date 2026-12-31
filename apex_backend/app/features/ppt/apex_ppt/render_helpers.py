@@ -58,6 +58,12 @@ def _rgb(hex_: str) -> RGBColor:
     return RGBColor(r, g, b)
 
 
+def _text_on(fill_hex: str) -> str:
+    """Black or white, whichever reads better on ``fill_hex``."""
+    r, g, b = hex_to_rgb_tuple(fill_hex)
+    return "#1A1A1A" if 0.299 * r + 0.587 * g + 0.114 * b > 150 else "#FFFFFF"
+
+
 def _fill_shape(shape, hex_color: str) -> None:
     fill = shape.fill
     fill.solid()
@@ -137,7 +143,7 @@ def _resolve_nse_logo_path() -> Optional[str]:
 
 def _is_nse_theme(theme: Theme) -> bool:
     """Check if the theme is an NSE theme."""
-    return theme.name in ("nse", "nse_dark", "nse_blue", "nse_dark_blue", "nse_corporate", "nse_professional")
+    return theme.name in ("nse", "nse_dark", "nse_blue", "nse_dark_blue", "nse_professional")
 
 
 def _is_nse_branded(theme: Theme) -> bool:
@@ -684,8 +690,7 @@ def _add_insight_annotation(slide, text: str, theme: Theme, *, top, height=Inche
     box_fill = theme.secondary_accent if not theme.dark_mode else theme.accent_color
     _fill_shape(box, box_fill)
     _no_line(box)
-    r, g, b = hex_to_rgb_tuple(box_fill)
-    text_color = "#1A1A1A" if 0.299 * r + 0.587 * g + 0.114 * b > 128 else "#FFFFFF"
+    text_color = _text_on(box_fill)
     _add_text_box(
         slide,
         left=MARGIN_X + Inches(0.18), top=top + Inches(0.04),
@@ -726,7 +731,7 @@ def _clip_bullets_for_box(
         if not t:
             continue
         if len(t) > max_chars:
-            t = t[: max_chars - 1].rstrip(" ,;:") + "…"
+            t = t[:max_chars].rsplit(" ", 1)[0].rstrip(" ,;:") + "…"
         cleaned.append(t)
         if len(cleaned) >= max_points:
             break

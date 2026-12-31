@@ -52,7 +52,6 @@ IGNORE_ENV_BASE_TEMPLATE: bool = False
 # None = use ``deck.theme`` as today.
 
 # Unlocked so the wizard's template / background choice takes effect.
-# Old value: "nse_corporate"
 LOCK_RENDER_THEME: str | None = None
 
 # If True, do not draw the full-bleed solid slide rectangle that would hide the

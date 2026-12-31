@@ -93,7 +93,7 @@ class TestPptPipelineGrounding(unittest.TestCase):
                                     mock_plan.return_value = MagicMock(
                                         title="Test", subtitle="", narrative_arc="SCR",
                                         situation="", complication="", resolution="",
-                                        theme_suggestion="nse_corporate", slides=[]
+                                        theme_suggestion="nse_indigo", slides=[]
                                     )
                                     mock_content.return_value = ([], [])
                                     mock_qa.return_value = ([], QAReport())
@@ -104,7 +104,7 @@ class TestPptPipelineGrounding(unittest.TestCase):
                                         options=opts,
                                     )
                                     mock_ingest.assert_not_called()
-                                    self.assertIn("is ready (Theme: `NSE Corporate`)", result.get("report", ""))
+                                    self.assertIn("is ready (Theme: `NSE Indigo`)", result.get("report", ""))
 
     def test_source_mode_documents_empty_store_returns_error(self):
         mock_store = MagicMock()
@@ -227,7 +227,7 @@ class TestPptTemplatesEndpoint(unittest.TestCase):
             res = self.client.get("/ppt/templates")
             self.assertEqual(res.status_code, 401)
 
-    def test_templates_returns_7_items_default_first(self):
+    def test_templates_are_in_display_order_default_first(self):
         jwt_token = make_test_jwt()
         res = self.client.get(
             "/ppt/templates",
@@ -238,7 +238,8 @@ class TestPptTemplatesEndpoint(unittest.TestCase):
         self.assertEqual(data.get("version"), 1)
         self.assertEqual(data.get("default"), DEFAULT_THEME)
         templates = data.get("templates", [])
-        self.assertEqual(len(templates), 7)
+        self.assertEqual([t["label"] for t in templates],
+                         ["NSE Indigo", "NSE Green", "NSE Dark", "NSE Grey", "NSE Red", "NSE Blue"])
         self.assertEqual(templates[0]["id"], DEFAULT_THEME)
         self.assertTrue(templates[0]["is_default"])
 

@@ -8,6 +8,7 @@ from typing import Any, Dict, Optional
 from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Pt
+from .header_cards import draw_header_cards
 from .themes import Theme
 from app.features.ppt.apex_ppt.render_helpers import (
     SLIDE_W,
@@ -16,6 +17,7 @@ from app.features.ppt.apex_ppt.render_helpers import (
     CONTENT_BOTTOM,
     _int_coord,
     _rgb,
+    _text_on,
     _fill_shape,
     _no_line,
     _render_fitted_bullets,
@@ -30,57 +32,12 @@ def _render_four_box_matrix(slide, data: Dict[str, Any], theme: Theme, *, labels
     _add_title_bar(slide, data.get("action_title", ""), theme, kicker=data.get("kicker", ""))
 
     quadrants = data.get("quadrants") or {}
-    area_top = CONTENT_TOP
-    area_height = CONTENT_BOTTOM - area_top
-    area_left = MARGIN_X
-    area_width = SLIDE_W - 2 * MARGIN_X
-
-    q_gap = Inches(0.14)
-    w = (area_width - q_gap) / 2
-    h = (area_height - q_gap) / 2
-    positions = {
-        "tl": (area_left, area_top),
-        "tr": (area_left + w + q_gap, area_top),
-        "bl": (area_left, area_top + h + q_gap),
-        "br": (area_left + w + q_gap, area_top + h + q_gap),
-    }
-    tints = {
-        "tl": "#E8F1FA", "tr": "#FDF2E9", "bl": "#EAF7EF", "br": "#FCEEEE",
-    }
-    if theme.dark_mode:
-        tints = {"tl": "#1C2530", "tr": "#2A1F1C", "bl": "#1E2A23", "br": "#2A1C1C"}
-
-    for key in ("tl", "tr", "bl", "br"):
-        left, top = positions[key]
-        box = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, left, top, w, h)
-        _fill_shape(box, tints[key])
-        box.line.color.rgb = _rgb(theme.accent_color)
-        box.line.width = Pt(1)
-
-        q = quadrants.get(key) or {}
-        label_text = str(q.get("label") or (labels_override or {}).get(key) or key.upper())
-        _add_text_box(
-            slide,
-            left=left + Inches(0.18), top=top + Inches(0.12),
-            width=w - Inches(0.36), height=Inches(0.38),
-            text=label_text,
-            theme=theme,
-            font_name=theme.title_font, size_pt=15,
-            color_hex=theme.accent_text, bold=True,
-            fit=True, min_size_pt=10,
-        )
-        points = [str(p) for p in (q.get("points") or []) if str(p).strip()]
-        _render_fitted_bullets(
-            slide,
-            left=left + Inches(0.18), top=top + Inches(0.54),
-            width=w - Inches(0.36), height=h - Inches(0.64),
-            items=points,
-            theme=theme,
-            size_pt=max(10, theme.body_pt - 1),
-            min_size_pt=8,
-            max_items=4,
-            space_before_pt=3,
-        )
+    colors = {"tl": theme.accent_color, "tr": theme.secondary_accent, "bl": theme.secondary_accent, "br": theme.accent_color}
+    draw_header_cards(slide, [
+        {"header": (quadrants.get(key) or {}).get("label") or (labels_override or {}).get(key) or key.upper(),
+         "items": (quadrants.get(key) or {}).get("points"), "accent": colors[key], "header_color": _text_on(colors[key])}
+        for key in ("tl", "tr", "bl", "br")
+    ], theme, left=0.6, top=1.6, width=12.133, bottom=6.8, gap=0.3, max_items=4, band=0.48, header_pt=15)
 
 
 def _render_ansoff_matrix(slide, data: Dict[str, Any], theme: Theme) -> None:

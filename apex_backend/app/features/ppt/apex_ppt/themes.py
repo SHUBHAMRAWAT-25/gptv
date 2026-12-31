@@ -356,37 +356,6 @@ _NSE_PROFESSIONAL = Theme(
     body_font="Calibri",
     title_bold=True,
 )
-_NSE_CORPORATE = Theme(
-    description="Navy cover, orange and red accents",
-    category="nse",
-    best_for="Internal and regulatory decks",
-    name="nse_corporate",
-    label="NSE Corporate",
-    bg_color="#F4F5FB",
-    title_color="#1A1F5C",           # deep navy headings
-    subtitle_color="#5A6278",
-    body_color="#1E243A",
-    accent_color="#E86A17",          # orange section labels / emphasis
-    secondary_accent="#C4281C",      # brand red (footer strip)
-    muted_color="#6B7280",
-    card_color="#DADDF0",
-    card_border="#B4BADF",
-    accent_text_color="#A84300",
-    data_palette=(
-        "#1A1F5C", "#E86A17", "#C4281C", "#F0B42E", "#2A2F7A", "#EEF1F6",
-    ),
-    title_font="Calibri",
-    body_font="Calibri",
-    title_slide_title_pt=40,
-    title_slide_subtitle_pt=16,
-    action_title_pt=26,
-    body_pt=13,
-    bullet_pt=13,
-    title_bold=True,
-    dark_mode=False,
-    use_accent_bar=False,            # NSE content slides use orange label, not left bar
-)
-
 # NSE Indigo — palette + type system shared by the NSE reference decks
 # (NSE AI Program, Technology ADM-HOD, Advisory Partner Evaluation).
 _NSE_INDIGO = Theme(
@@ -430,17 +399,16 @@ _THEMES: Dict[str, Theme] = {
     t.name: t for t in (
         _MCKINSEY_BLUE, _BCG_GREEN, _BAIN_RED, _CORPORATE_NEUTRAL,
         _LIGHT_NEUTRAL, _DARK_NEUTRAL, _STARTUP_DARK,
-        _NSE_BLUE, _NSE_DARK_BLUE, _NSE_PROFESSIONAL, _NSE_CORPORATE, _NSE_INDIGO,
+        _NSE_BLUE, _NSE_DARK_BLUE, _NSE_PROFESSIONAL, _NSE_INDIGO,
     )
 }
 
-DEFAULT_THEME = "nse_corporate"
+DEFAULT_THEME = "nse_indigo"
 
-# Themes offered in the picker. Keep in sync with FALLBACK_TEMPLATES in the
+# Themes offered in the picker, in display order. Keep in sync with FALLBACK_TEMPLATES in the
 # frontend (lib/ppt-templates.ts). Ids are stored in saved decks: relabel, don't rename.
 SELECTABLE_THEMES: Tuple[str, ...] = (
-    "nse_corporate", "nse_blue", "nse_indigo", "bcg_green", "bain_red",
-    "light_neutral", "dark_neutral",
+    "nse_indigo", "bcg_green", "dark_neutral", "light_neutral", "bain_red", "nse_blue",
 )
 
 # Near-duplicate theme -> the selectable theme it resembles.
@@ -451,7 +419,6 @@ _RETIRED_THEMES: Dict[str, str] = {
     "nse_professional": "bain_red",
     "startup_dark": "dark_neutral",
 }
-#DEFAULT_THEME = "nse_blue"
 
 
 def get_theme(name: str) -> Theme:

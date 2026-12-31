@@ -182,7 +182,7 @@ class DeckBrief:
     requested_tone: str = "consulting"
     requested_slide_count: Optional[int] = None
     maximum_slide_count: int = 10
-    selected_theme: str = "nse_corporate"
+    selected_theme: str = "nse_indigo"
     allowed_visual_types: List[str] = field(default_factory=list)
 
     def to_dict(self) -> Dict[str, Any]:

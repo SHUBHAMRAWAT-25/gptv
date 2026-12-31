@@ -135,7 +135,7 @@ class TestPptQuality(unittest.TestCase):
         deck = DeckState(
             title="Core Layout Gallery",
             subtitle="Testing all 12 core layouts",
-            theme="nse_corporate",
+            theme="nse_blue",
             narrative_arc="SCR",
             slides=slides,
         )
@@ -766,7 +766,7 @@ class TestPptQuality(unittest.TestCase):
         deck = DeckState(
             title="Space Economy",
             subtitle="Commercial Outlook",
-            theme="nse_corporate",
+            theme="nse_blue",
             slides=slides,
         )
         context = AssembledContext(insights=InsightPool(quantitative_facts=[], key_claims=[]))

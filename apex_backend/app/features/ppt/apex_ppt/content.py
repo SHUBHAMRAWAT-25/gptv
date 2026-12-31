@@ -46,6 +46,11 @@ logger = logging.getLogger(__name__)
 # (one per slide). Default: 1 worker + short pause between slides when the
 # configured API URL is Groq; override with APEX_PPT_CONTENT_WORKERS and
 # APEX_PPT_INTER_SLIDE_DELAY_SEC.
+def _whole_words(text: str, limit: int) -> str:
+    """Shorten to ``limit`` characters without cutting a word in half."""
+    return text if len(text) <= limit else text[:limit + 1].rsplit(" ", 1)[0].rstrip(" ,;:-")
+
+
 def _default_content_workers() -> int:
     env = os.environ.get("APEX_PPT_CONTENT_WORKERS")
     if env is not None and env.strip() != "":
@@ -900,7 +905,7 @@ def _safe_stub(
     if layout == "two_column":
         half = max(1, len(anchors) // 2)
         base["columns"] = [
-            {"header": f"{focus[:28]} · Core Drivers", "items": anchors[:half] or [
+            {"header": f"{_whole_words(focus, 28)} · Core Drivers", "items": anchors[:half] or [
                 f"Priority Capabilities: Align resources around high-leverage {focus} initiatives.",
                 "Operational Integration: Streamline handoffs and eliminate duplicated effort.",
                 "Performance Visibility: Track leading indicators against target benchmarks.",

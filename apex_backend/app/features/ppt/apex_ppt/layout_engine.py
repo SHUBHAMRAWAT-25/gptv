@@ -114,6 +114,7 @@ def _lead(plan, data, theme):
 # Sparse slides: let fonts grow up to this size and cards/rows grow taller so the
 # content fills the body instead of hugging the top third of the slide.
 _FILL_MAX_PT = 20
+_MIN_CARD_FILL = 0.6     # side-by-side cards use at least this share of the height available
 _FILL_MAX_GROW = 1.0     # inches a card/row may grow beyond its measured height
 
 
@@ -166,7 +167,10 @@ def card_grid(cards, region, theme, *, numbered=True, force_columns=None, prefer
     if fill:
         rows = math.ceil(n / cols)
         room = (region.h - (rows - 1) * gap) / rows
-        height = max(height, min(room, height + _FILL_MAX_GROW))
+        # Side-by-side cards stay close to their content; stacked rows may fill the body.
+        height = max(height, min(room, height + (_FILL_MAX_GROW if cols == 1 else 0.2)))
+        if cols > 1:
+            height = max(height, room * _MIN_CARD_FILL)
     elements = []
     for i, card in enumerate(cards):
         row, col = divmod(i, cols)
@@ -176,8 +180,8 @@ def card_grid(cards, region, theme, *, numbered=True, force_columns=None, prefer
         parent = f"card-{i}"
         elements.append(Element(parent, Rect(x, y, width, height), "rounded", fill="soft"))
         cursor = y + padding
-        if cols == 1 and height > natural:
-            # Stacked full-width rows: centre the content in the taller row.
+        if height > natural:
+            # Centre the content in the taller card.
             cursor += (height - natural) / 2
         if numbered:
             elements.append(Element(f"badge-{i}", Rect(x + padding, cursor, 0.34, 0.34), "circle", str(i + 1), _style(theme, 12, True), "on_accent", "accent", parent))
@@ -320,6 +324,16 @@ def _diagram(plan, data, theme):
     plan.composition = "aligned-diagram-and-evidence"
 
 
+def _balance_vertically(plan):
+    """Centre the title and content together, keeping the gap between them unchanged."""
+    free = plan.body.bottom - max((e.box.bottom for e in plan.elements), default=plan.body.bottom)
+    shift = max(0.0, free) / 2
+    for e in plan.elements:
+        e.box = Rect(e.box.x, e.box.y + shift, e.box.w, e.box.h)
+    plan.header = Rect(plan.header.x, plan.header.y + shift, plan.header.w, plan.header.h)
+    plan.body = Rect(plan.body.x, plan.body.y + shift, plan.body.w, plan.body.h - shift)
+
+
 def plan_slide(data, theme) -> SlidePlan:
     plan = slide_regions(data, theme)
     layout = data.get("layout")
@@ -335,6 +349,7 @@ def plan_slide(data, theme) -> SlidePlan:
         else:
             elements, composition = card_grid(cards, region, theme)
         plan.elements.extend(elements)
+        _balance_vertically(plan)
         plan.composition = composition
     elif layout == "title_bullets":
         bullets = [str(b) for b in data.get("bullets", []) if str(b).strip()]
@@ -361,18 +376,12 @@ def plan_slide(data, theme) -> SlidePlan:
     elif layout == "process_flow":
         cards = [{"headline": str(s.get("title") or ""), "body": str(s.get("description") or "")} for s in data.get("steps", [])]
         elements = card_grid(cards, plan.body, theme, preferred=15)[0]
-        # A short single-row flow sits in the vertical middle of the body
-        # instead of hugging the title and leaving the lower half empty.
-        used = max((e.box.bottom for e in elements), default=plan.body.y) - plan.body.y
-        shift = max(0.0, (plan.body.h - used) / 2 - 0.2)
-        if shift > 0.3:
-            for e in elements:
-                e.box = Rect(e.box.x, e.box.y + shift, e.box.w, e.box.h)
-        boxes = [e.box for e in elements if e.kind == "rounded"]
         plan.elements.extend(elements)
+        _balance_vertically(plan)
+        boxes = [e.box for e in elements if e.kind == "rounded"]
         for i, (left, right) in enumerate(zip(boxes, boxes[1:])):
             if abs(left.y - right.y) < 0.01:
-                plan.elements.append(Element(f"process-arrow-{i}", Rect(left.right + 0.03, left.y + 0.34, 0.18, 0.14), "arrow", fill="accent"))
+                plan.elements.append(Element(f"process-arrow-{i}", Rect(left.right + 0.03, left.y + left.h / 2 - 0.07, 0.18, 0.14), "arrow", fill="accent"))
         plan.composition = "numbered-process-stages"
     elif layout == "section_divider":
         # Section breaks use a compact light composition, distinct from covers.

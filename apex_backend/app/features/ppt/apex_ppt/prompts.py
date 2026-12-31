@@ -255,7 +255,7 @@ Output STRICT JSON only. Schema:
   "situation":    "<2-3 sentence situation summary>",
   "complication": "<2-3 sentence complication>",
   "resolution":   "<2-3 sentence resolution / answer>",
-  "theme_suggestion": "nse_corporate | nse_blue | nse_indigo | bcg_green | bain_red | light_neutral | dark_neutral",
+  "theme_suggestion": "nse_indigo | bcg_green | dark_neutral | light_neutral | bain_red | nse_blue",
   "slides": [
     {{
       "index": 1,

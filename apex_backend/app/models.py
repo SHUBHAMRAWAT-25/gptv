@@ -34,7 +34,7 @@ class PptOptions(BaseModel):
             valid_themes = set(all_theme_names())
         except Exception:
             valid_themes = {
-                "nse_corporate", "nse_blue", "nse_dark_blue", "nse_professional",
+                "nse_blue", "nse_dark_blue", "nse_professional",
                 "mckinsey_blue", "bcg_green", "bain_red", "corporate_neutral", "startup_dark",
                 "light_neutral", "dark_neutral", "nse_indigo",
             }

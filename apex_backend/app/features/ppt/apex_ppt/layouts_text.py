@@ -10,6 +10,7 @@ from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
 from pptx.util import Inches, Pt
 from .state import DeckState
+from .header_cards import draw_header_cards
 from .themes import Theme
 from app.features.ppt.apex_ppt.render_helpers import (
     _slide_master_background_visible,
@@ -21,6 +22,7 @@ from app.features.ppt.apex_ppt.render_helpers import (
     CONTENT_BOTTOM,
     _int_coord,
     _rgb,
+    _text_on,
     _fill_shape,
     _no_line,
     _NSE_LOGO_TOP,
@@ -451,46 +453,13 @@ def _render_two_column(slide, data: Dict[str, Any], theme: Theme) -> None:
         ]
 
     columns = (columns + [{}, {}])[:2]
-    gap = _int_coord(Inches(0.36))
-    col_width = _int_coord((SLIDE_W - 2 * MARGIN_X - gap) // 2)
-    col_height = _int_coord(CONTENT_BOTTOM - CONTENT_TOP)
-    colors = [theme.accent_color, getattr(theme, "secondary_accent", None) or "#1F4E79"]
-
+    colors = [theme.accent_color, theme.secondary_accent]
     fallback_headers = ["Strategic Focus", "Implementation Scope"]
-    for i, col in enumerate(columns):
-        left = _int_coord(MARGIN_X + i * (col_width + gap))
-        card_box = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, left, _int_coord(CONTENT_TOP), col_width, col_height)
-        _fill_shape(card_box, theme.card_color)
-        card_box.line.color.rgb = _rgb(colors[i % len(colors)])
-        card_box.line.width = Pt(1.5)
-
-        header_box = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, left, _int_coord(CONTENT_TOP), col_width, _int_coord(Inches(0.54)))
-        _fill_shape(header_box, colors[i % len(colors)])
-        _no_line(header_box)
-        h_text = str(col.get("header") or fallback_headers[i % len(fallback_headers)])
-        _add_text_box(
-            slide,
-            left=left + Inches(0.2), top=CONTENT_TOP + Inches(0.05),
-            width=col_width - Inches(0.4), height=Inches(0.44),
-            text=h_text,
-            theme=theme,
-            font_name=theme.title_font, size_pt=16,
-            color_hex="#FFFFFF", bold=True,
-            anchor=MSO_ANCHOR.MIDDLE,
-            fit=True, min_size_pt=10,
-        )
-        items = [str(x) for x in (col.get("items") or []) if str(x).strip()]
-        _render_fitted_bullets(
-            slide,
-            left=left + Inches(0.18), top=CONTENT_TOP + Inches(0.66),
-            width=col_width - Inches(0.36), height=col_height - Inches(0.78),
-            items=items,
-            theme=theme,
-            size_pt=theme.bullet_pt,
-            min_size_pt=9,
-            max_items=6,
-            space_before_pt=5,
-        )
+    draw_header_cards(slide, [
+        {"header": col.get("header") or fallback_headers[i], "items": col.get("items"), "accent": colors[i],
+         "header_color": _text_on(colors[i])}
+        for i, col in enumerate(columns)
+    ], theme, left=0.6, top=1.6, width=12.133, bottom=6.8)
 
 
 def _render_comparison(slide, data: Dict[str, Any], theme: Theme) -> None:
@@ -498,7 +467,6 @@ def _render_comparison(slide, data: Dict[str, Any], theme: Theme) -> None:
     _add_title_bar(slide, data.get("action_title", ""), theme, kicker=data.get("kicker", ""))
 
     message = str(data.get("message") or "").strip()
-    top_start = CONTENT_TOP
     if message:
         banner = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, MARGIN_X, CONTENT_TOP, SLIDE_W - 2 * MARGIN_X, Inches(0.54))
         _fill_shape(banner, theme.card_color)
@@ -515,7 +483,6 @@ def _render_comparison(slide, data: Dict[str, Any], theme: Theme) -> None:
             anchor=MSO_ANCHOR.MIDDLE,
             fit=True, min_size_pt=9,
         )
-        top_start = CONTENT_TOP + Inches(0.66)
 
     columns = data.get("columns") or []
     if not columns and data.get("items"):
@@ -529,45 +496,12 @@ def _render_comparison(slide, data: Dict[str, Any], theme: Theme) -> None:
         ]
 
     columns = (columns + [{}, {}])[:2]
-    col_width = _int_coord((SLIDE_W - 2 * MARGIN_X - Inches(0.36)) // 2)
-    col_height = _int_coord(CONTENT_BOTTOM - top_start)
-
-    colors = [theme.accent_color, getattr(theme, "secondary_accent", None) or "#1F4E79"]
-
-    for i, col in enumerate(columns):
-        left = _int_coord(MARGIN_X + i * (col_width + Inches(0.36)))
-        card_box = slide.shapes.add_shape(MSO_SHAPE.ROUNDED_RECTANGLE, left, _int_coord(top_start), col_width, col_height)
-        _fill_shape(card_box, theme.card_color)
-        card_box.line.color.rgb = _rgb(colors[i % len(colors)])
-        card_box.line.width = Pt(1.5)
-
-        header_box = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, left, _int_coord(top_start), col_width, _int_coord(Inches(0.54)))
-        _fill_shape(header_box, colors[i % len(colors)])
-        _no_line(header_box)
-        _add_text_box(
-            slide,
-            left=left + Inches(0.2), top=top_start + Inches(0.05),
-            width=col_width - Inches(0.4), height=Inches(0.44),
-            text=str(col.get("header") or f"Option {chr(65+i)}"),
-            theme=theme,
-            font_name=theme.title_font, size_pt=16,
-            color_hex="#FFFFFF", bold=True,
-            anchor=MSO_ANCHOR.MIDDLE,
-            fit=True, min_size_pt=10,
-        )
-
-        items = [str(x) for x in (col.get("items") or []) if str(x).strip()]
-        _render_fitted_bullets(
-            slide,
-            left=left + Inches(0.18), top=top_start + Inches(0.66),
-            width=col_width - Inches(0.36), height=col_height - Inches(0.78),
-            items=items,
-            theme=theme,
-            size_pt=theme.bullet_pt,
-            min_size_pt=9,
-            max_items=6,
-            space_before_pt=5,
-        )
+    colors = [theme.accent_color, theme.secondary_accent]
+    draw_header_cards(slide, [
+        {"header": col.get("header") or f"Option {chr(65+i)}", "items": col.get("items"), "accent": colors[i],
+         "header_color": _text_on(colors[i])}
+        for i, col in enumerate(columns)
+    ], theme, left=0.6, top=2.35 if message else 1.6, width=12.133, bottom=6.8)
 
 
 def _render_three_column_cards(slide, data: Dict[str, Any], theme: Theme) -> None:

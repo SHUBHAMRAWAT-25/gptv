@@ -138,7 +138,6 @@ def _extract_requested_theme(text: str) -> str:
         ("mckinsey", "nse_blue"),
         ("bcg", "bcg_green"),
         ("bain", "bain_red"),
-        ("corporate", "nse_corporate"),
         ("startup", "dark_neutral"),
         ("dark", "dark_neutral"),
     ):

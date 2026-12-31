@@ -25,7 +25,7 @@ SLIDES = [
 ]
 
 
-@pytest.mark.parametrize("theme", ["nse_indigo", "nse_corporate", "nse_blue", "nse_dark_blue", "nse_professional",
+@pytest.mark.parametrize("theme", ["nse_indigo", "nse_blue", "nse_dark_blue", "nse_professional",
                                    "mckinsey_blue", "bcg_green", "bain_red", "corporate_neutral",
                                    "light_neutral", "dark_neutral", "startup_dark"])
 def test_every_slide_has_logo_with_nse_wordmark(theme):
@@ -39,3 +39,9 @@ def test_every_slide_has_logo_with_nse_wordmark(theme):
         for lg in logos:
             assert any(abs(m.top - lg.top) < Inches(0.4) and 0 <= m.left - lg.left < Inches(1.2) for m in marks), \
                 f"{theme} slide {n}: logo without the 'NSE' wordmark beside it"
+
+
+def test_deck_saved_with_a_removed_theme_still_renders_in_the_default():
+    slides = [dict(s, index=i) for i, s in enumerate(SLIDES, 1)]
+    prs = Presentation(io.BytesIO(R.render_deck(DeckState(title="Old", theme="nse_corporate", slides=slides))))
+    assert len(prs.slides) == len(SLIDES)

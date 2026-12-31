@@ -60,7 +60,10 @@ def test_five_cards_have_equal_heights_shared_styles_and_no_lost_text(theme_name
 
 def test_short_cards_do_not_stretch_to_body_height():
     plan = plan_slide(summary(count=4, words=1), get_theme("corporate_neutral"))
-    assert max(e.box.h for e in plan.elements if e.key.startswith("card-")) < plan.body.h * 0.65
+    cards = [e.box for e in plan.elements if e.key.startswith("card-")]
+    # The slide is centred, so the space left below the cards was also added above the title.
+    available = plan.body.h + plan.body.bottom - max(c.bottom for c in cards)
+    assert max(c.h for c in cards) < available * 0.65
 
 
 def test_dense_cards_recompose_to_multiple_rows():

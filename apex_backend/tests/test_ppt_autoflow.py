@@ -28,7 +28,7 @@ def _make_empty_store():
 
 def test_choose_template():
     theme, reason = choose_template("I need a ppt on MOM")
-    assert theme == "nse_corporate"
+    assert theme == "nse_indigo"
     assert reason == "meeting review"
 
     theme_board, reason_board = choose_template("Executive deck for the board of directors")

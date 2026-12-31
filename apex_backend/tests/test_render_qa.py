@@ -220,7 +220,7 @@ class TestQARepair(unittest.TestCase):
         deck = DeckState(
             title="Q4 Operating Review",
             subtitle="Financial & Strategic Performance",
-            theme="nse_corporate",
+            theme="nse_blue",
             narrative_arc="SCR",
             slides=[
                 {

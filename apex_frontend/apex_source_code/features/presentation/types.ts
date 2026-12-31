@@ -3,7 +3,7 @@ import type { PptBgStyle, PptLayoutBias } from '@/lib/ppt-design-options';
 export type PptSourceMode = "documents" | "none";
 
 export interface PptTemplate {
-  id: string; // "nse_corporate" | ... (server-validated)
+  id: string; // "nse_indigo" | ... (server-validated)
   label: string;
   description: string;
   bestFor?: string;
