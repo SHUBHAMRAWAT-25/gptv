@@ -167,6 +167,18 @@ Earlier chats are found by meaning (`MemoryManager.find_past_chats_by_meaning`: 
 Off: `past_context.py` handles consent per offer, as before. Needs `PAST_CONTEXT_OFFER_ENABLED`. Tuning: `PAST_CONTEXT_MIN_SIMILARITY` (0.45), `PAST_CONTEXT_ASK_SIMILARITY` (0.50), `PAST_CONTEXT_MAX_CANDIDATES`, `PAST_CONTEXT_DETAIL_MAX_CHARS` (8000), `PAST_CONTEXT_CHOICE_TTL_S`.
 Tests: `tests/test_conversation_consent.py`; against the real models: `CONSENT_LIVE_TESTS=1 pytest tests/test_conversation_consent_live.py` (run it after changing the LLM, the embedding model or `CHECK_PROMPT`).
 
+### Reliable recall — `apex_backend/app/features/memory/recall/` (`PAST_CONTEXT_RELIABLE_RECALL_ENABLED`, default off)
+Finds the earlier chat that holds the answer even when failed attempts to recall it are stored. Those are closer to the repeated question than the real chat, and shown next to it they make the one joint LLM check pick nothing. Extends the consent flow above (needs `PAST_CONTEXT_CONVERSATION_CONSENT_ENABLED`); the consent rules stay the same.
+
+| File | Role |
+|---|---|
+| `service.py` | `find_answers` judges each chat on its own (the answer must be copied from the chat and add to the question); `refers_to_past` / `about_the_user` decide when that is worth the calls; `FailedAttempts` (Redis `past_ctx:failed_recall:{login}`, hashes only) ranks failed attempts last, never removes them |
+| `prompt.py` | the judge prompt; notes that make the answer say "not found" or "switched off" instead of "I have no access" |
+
+Entry points: `conversation_consent.py::finish_turn` (`Services.recall`, None when off), `chat_hooks.py::_conversation_consent_services`, `retrieval.py::find_past_chats_by_meaning` (16 chats instead of 5) and `find_past_chats_by_keywords` (Redis/Oracle messages when the vector search has no answer). Also on: earlier chats are only switched off by a message with a word such as "stop" or "don't".
+Cost: about 4 short LLM calls for a question about the user's past instead of 1, at most 38 when nothing is found; none extra for ordinary questions.
+Tests: `tests/test_reliable_recall.py`; real models: `CONSENT_LIVE_TESTS=1 pytest -s tests/test_reliable_recall_live.py` (run it after changing the LLM, the embedding model or a recall prompt).
+
 ### Smart profile update — `apex_backend/app/features/memory/profile_update/` (`PROFILE_SMART_UPDATE_ENABLED`, default off)
 How the user profile (`EM_USER_SUMMARY`) follows new information. The model only lists facts from the user's message; the code decides whether to fill, replace, add or remove. It replaces the add/set/remove/move flow of `summaries/user_summary.py`, which drops a correction when the model picks the wrong operation or finds nothing.
 
@@ -276,6 +288,7 @@ and the app must behave exactly as before when it is off.
 | `SEMANTIC_SEARCH_ENABLED` | on | episodic memory master switch |
 | `SUMMARY_ENABLED`, `SUMMARY_HYBRID_ENABLED`, `CONVERSATION_SUMMARY_HYBRID_ENABLED`, `RAW_TURN_SEARCH_ENABLED`, `PAST_CONTEXT_OFFER_ENABLED`, `MEMORY_*_ENABLED`, `DEGRADATION_ENABLED` | mixed | memory sub-features (`episodic_memory/config.py`) |
 | `PAST_CONTEXT_CONVERSATION_CONSENT_ENABLED` (+ `PAST_CONTEXT_MIN_SIMILARITY`, `PAST_CONTEXT_ASK_SIMILARITY`) | off | one consent per conversation for earlier chats, profile first, search by meaning |
+| `PAST_CONTEXT_RELIABLE_RECALL_ENABLED` | off | finds the right earlier chat despite stored failed attempts (`memory/recall/`); needs the consent flag above |
 | `PROFILE_SMART_UPDATE_ENABLED` | off | profile updates: the model reports facts, the code decides how to save them (`memory/profile_update/`) |
 | `LLM_CIRCUIT_BREAKER_ENABLED` | – | LLM client breaker |
 | `IMAGE_GEN_STUB`, `IMAGE_GEN_REDIRECT_URL` | – | image gen stub / external link for the bubble |

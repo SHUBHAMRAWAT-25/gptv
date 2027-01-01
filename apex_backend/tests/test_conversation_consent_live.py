@@ -4,6 +4,8 @@ Skipped unless CONSENT_LIVE_TESTS=1. Uses made-up chats held in memory: no
 Redis, Qdrant or Oracle access, nothing stored.
 
     CONSENT_LIVE_TESTS=1 pytest tests/test_conversation_consent_live.py
+
+Run it with PAST_CONTEXT_RELIABLE_RECALL_ENABLED=true and =false: the decisions must be the same.
 """
 
 import math
@@ -21,6 +23,8 @@ from app.core.config.env_bootstrap import load_monorepo_env
 load_monorepo_env()
 
 from app.features.memory import chat_hooks  # noqa: E402
+from app.features.memory.config import reliable_recall_enabled  # noqa: E402
+from app.features.memory.recall.service import Recall  # noqa: E402
 from app.features.memory.search import conversation_consent as cc  # noqa: E402
 
 PROFILE = """Known durable facts about this user (APPLY these when relevant):
@@ -171,13 +175,15 @@ def test_decision(vectors, message, state, history, action, chat, after):
         return replies[-1]
 
     services = cc.Services(store=store, search=search, load=lambda ids: [], chat=chat_call,
-                           is_failed=chat_hooks._llm_failed)
+                           is_failed=chat_hooks._llm_failed,
+                           recall=Recall(by_keywords=lambda m: [], mark_failed=lambda m: None)
+                           if reliable_recall_enabled() else None)
     pending = cc.start_turn(services, "alice", "c", message, history)
     turn = (cc.finish_turn(services, pending, "alice", "c", memory_context=PROFILE)
             if pending else cc.ConsentTurn())
     got = "ask" if turn.ask else "use" if turn.summaries else "direct"
     used = store.saved.chat_ids if turn.ask else [s["conversation_id"] for s in turn.summaries]
-    assert len(replies) <= 1
+    assert len(replies) <= 1 or reliable_recall_enabled()
     assert (got, store.value) == (action, after), f"used={used} model={replies}"
     if chat:
         assert chat in used, f"used={used} model={replies}"

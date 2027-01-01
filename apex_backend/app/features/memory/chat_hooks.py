@@ -24,7 +24,8 @@ from app.core.logging.structured_logging import get_logger, request_id_var
 
 from app.models import ChatInstruction, Message, PptOptions
 from app.features.chat.sse import format_sse
-from app.features.memory.config import profile_smart_update_enabled
+from app.features.memory.config import profile_smart_update_enabled, reliable_recall_enabled
+from app.features.memory.recall import service as recall_service
 from app.shared.session_manager import session_manager
 from app.shared.storage.artifact_store import artifact_store
 from app.shared import redis_store
@@ -288,7 +289,15 @@ def _conversation_consent_services(
         return None
     mm, _store = setup
     timeout = _memory_timeout(mm)
+    recall = None
+    if reliable_recall_enabled():
+        recall = recall_service.Recall(
+            by_keywords=lambda message: mm.run_coroutine_threadsafe(
+                mm.find_past_chats_by_keywords(login_id, message, conversation_id), timeout=timeout) or [],
+            mark_failed=lambda message: mm.failed_recalls.add(login_id, conversation_id, message),
+        )
     return conversation_consent.Services(
+        recall=recall,
         store=conversation_consent.ConversationConsentStore(
             redis_store.get_redis, int(getattr(mm.config, "past_context_choice_ttl_s", 2592000))),
         search=lambda queries, in_use=(): mm.run_coroutine_threadsafe(

@@ -47,6 +47,7 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
+from app.features.memory.recall import prompt as recall_prompt, service as recall_service
 from app.features.memory.search import past_context
 from app.features.memory.search.historical_context import neutralize_untrusted_text
 
@@ -115,6 +116,7 @@ MAX_RECENT_MESSAGES = 6
 CHAT_CHARS = 700          # summary text of one earlier chat shown to the check
 SNIPPET_CHARS = 300
 MAX_IN_USE = 5            # chats remembered for follow-ups
+JOINT_CHECK_CHATS = 5     # reliable recall: chats shown to the joint check
 
 CHECK_PROMPT = (
     "You help an assistant decide where the information for the user's NEW MESSAGE comes from. "
@@ -343,6 +345,7 @@ class Check:
     switch: str = "NONE"                          # START | STOP | NONE
     known: bool = False                           # profile or current chat is enough
     chats: List[int] = field(default_factory=list)  # 1-based
+    found: str = ""                               # what known rests on
 
 
 def split_memory_context(memory_context: str) -> Tuple[List[str], str]:
@@ -427,7 +430,7 @@ def parse_check(reply: str, known_text: str, chat_count: int) -> Optional[Check]
     for number in (int(n) for n in re.findall(r"\d+", lines["CHATS"])):
         if 1 <= number <= chat_count and number not in chats:
             chats.append(number)
-    return Check(switch, _is_quote(lines["FOUND"], known_text), chats)
+    return Check(switch, _is_quote(lines["FOUND"], known_text), chats, lines["FOUND"])
 
 
 def run_check(
@@ -482,6 +485,8 @@ class Services:
     ask_score: float = 0.5
     # details(chosen records, queries) -> their fitting raw messages as text, "" when none
     details: Optional[Callable[[List[Dict[str, Any]], List[str]], str]] = None
+    # PAST_CONTEXT_RELIABLE_RECALL_ENABLED (memory/recall); None: off
+    recall: Optional[recall_service.Recall] = None
 
 
 def _usable(records: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -588,6 +593,8 @@ def handle_reply(
     if agreed:
         records, _ok = _search(services, [offer.query])
         found = [r for r in records if r.get("conversation_id") in offer.chat_ids]
+        if not found and services.recall:
+            found = [r for r in _by_keywords(services, offer.query) if r["conversation_id"] in offer.chat_ids]
         if not found:
             try:
                 found = services.load(offer.chat_ids)
@@ -607,6 +614,39 @@ def _search(
     except Exception as exc:
         logger.warning("[PAST_CONTEXT] search failed: %s", type(exc).__name__)
         return [], False
+
+
+def _by_keywords(services: Services, message: str) -> List[Dict[str, Any]]:
+    try:
+        return services.recall.by_keywords(message)
+    except Exception as exc:
+        logger.warning("[PAST_CONTEXT] keyword search failed: %s", type(exc).__name__)
+        return []
+
+
+def _chats_with_answer(
+    services: Services, pending: "PendingTurn", records: List[Dict[str, Any]], picked: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """Reliable recall: the chats that hold the answer, each judged on its own.
+
+    picked: the joint check's choice, judged first; when it holds, the rest costs no calls.
+    It is kept without that only for chats in use (a follow-up such as "and after that?")
+    and when the judging calls fail.
+    """
+    judge = lambda found: recall_service.find_answers(  # noqa: E731
+        pending.message, pending.history, found, services.chat, services.is_failed, deep=pending.cue)
+    chosen = judge(picked) if picked else []
+    if chosen is None:
+        return picked
+    if not chosen:
+        chosen = [r for r in picked if r.get("in_use")]
+    if not chosen:
+        tried = {r["conversation_id"] for r in picked}
+        chosen = judge([r for r in records if r["conversation_id"] not in tried]) or []
+    if not chosen and pending.cue:
+        seen = {r["conversation_id"] for r in records[:recall_service.MAX_CHATS]}
+        chosen = judge([r for r in _by_keywords(services, pending.message) if r["conversation_id"] not in seen]) or []
+    return chosen
 
 
 def search_queries(message: str, history: Sequence[Dict[str, Any]], cue: bool) -> List[str]:
@@ -648,7 +688,7 @@ def start_turn(
     except Exception as exc:
         logger.warning("[PAST_CONTEXT] setting unavailable, not using earlier chats: %s", type(exc).__name__)
         return None
-    cue = mentions_past(message)
+    cue = mentions_past(message) or bool(services.recall and recall_service.refers_to_past(message))
     if state in (OFF, ASKED) and not cue:
         return None
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="past-chats")
@@ -690,6 +730,9 @@ def finish_turn(
             return turn
     if on_thinking and records:
         on_thinking("Checking earlier conversations…")
+    recall, all_records = services.recall, records
+    if recall:  # the joint check sees as many chats as before; the others are judged one by one
+        records = [r for n, r in enumerate(records) if n < JOINT_CHECK_CHATS or r.get("in_use")]
     check = run_check(message, memory_context, pending.history, records, services.chat, services.is_failed)
 
     if check is None:
@@ -700,7 +743,16 @@ def finish_turn(
             turn.note = NOTE_LOOKUP_FAILED
         return turn
     chosen = [records[n - 1] for n in check.chats]
-    if not chosen and not check.known and check.switch != "STOP" and asks_if_remembered(message):
+    if recall:
+        # A failed attempt in this chat repeats the question's words: that is not knowing the answer.
+        check.known = check.known and recall_service.adds_to(check.found, message)
+        if check.switch == "STOP" and not may_stop(recall_service.plain(message)):
+            check.switch = "NONE"
+        if (not check.known and check.switch != "STOP"
+                and (names_a_subject(message) or len(pending.queries) > 1)
+                and (pending.cue or recall_service.about_the_user(message))):
+            chosen = _chats_with_answer(services, pending, all_records, chosen)
+    elif not chosen and not check.known and check.switch != "STOP" and asks_if_remembered(message):
         # The local model picks all or none for the same such message; closeness decides.
         chosen = [r for r in records
                   if r.get("score") is not None and r["score"] >= services.ask_score + REMEMBER_MARGIN]
@@ -730,14 +782,27 @@ def finish_turn(
         _use_chats(turn, services, login_id, conversation_id, chosen, pending.queries)
         turn.note = (NOTE_STARTED if turn.summaries
                      else NOTE_NOTHING_FOUND if searched else NOTE_LOOKUP_FAILED)
+        if recall and searched and not turn.summaries and names_a_subject(message):
+            recall.mark_failed(message)
         return turn
 
-    if check.known or not chosen:
+    if check.known:
+        return turn
+    if not chosen:
+        if recall and pending.cue:
+            turn.note = recall_prompt.NOTE_NOT_FOUND if searched else NOTE_LOOKUP_FAILED
+            if searched:
+                recall.mark_failed(message)
+        return turn
+    if recall and pending.cue and state in (ASKED, OFF):
+        turn.note = recall_prompt.NOTE_SWITCHED_OFF
+        recall.mark_failed(message)
         return turn
     if state == ON:
         _use_chats(turn, services, login_id, conversation_id, chosen, pending.queries)
         return turn
-    if state is None and may_ask and any(strong(r) for r in chosen):
+    # Judged to hold the answer to a question about the past: how close it is no longer matters.
+    if state is None and may_ask and (any(strong(r) for r in chosen) or (recall and pending.cue)):
         settings = settings or {}
         offer = ConsentOffer(
             query=message, message_id=message_id, chat_ids=[str(r["conversation_id"]) for r in chosen],

@@ -569,3 +569,12 @@ def profile_smart_update_enabled() -> bool:
     On: memory/profile_update decides how profile facts are saved.
     """
     return EpisodicMemoryConfig._bool_env("PROFILE_SMART_UPDATE_ENABLED", default=False)
+
+
+def reliable_recall_enabled() -> bool:
+    """PAST_CONTEXT_RELIABLE_RECALL_ENABLED, default off, read at call time.
+
+    On: memory/recall finds the earlier chat that holds the answer. Needs
+    PAST_CONTEXT_CONVERSATION_CONSENT_ENABLED.
+    """
+    return EpisodicMemoryConfig._bool_env("PAST_CONTEXT_RELIABLE_RECALL_ENABLED", default=False)

@@ -12,6 +12,8 @@ from app.features.memory.stores.qdrant_client import QdrantUnavailableError
 from app.features.memory.stores.embeddings_client import (
     EmbeddingsServiceUnavailableError,
 )
+from app.features.memory.config import reliable_recall_enabled
+from app.features.memory.recall import service as recall_service
 from app.features.memory.service.constants import _STOPWORDS, _WORD_PATTERN
 
 # Same logger as manager.py, so log lines keep their source name.
@@ -761,6 +763,10 @@ class RetrievalMixin:
 
         limit = max(1, int(getattr(self.config, "past_context_max_candidates", 5)))
         min_score = float(getattr(self.config, "past_context_min_similarity", 0.45))
+        reliable = reliable_recall_enabled()
+        if reliable:
+            limit = max(limit, recall_service.MAX_CHATS)
+        max_snippets = recall_service.MAX_SNIPPETS if reliable else 3
         queries = [q for q in dict.fromkeys((q or "").strip() for q in queries) if q]
         if not queries:
             return [], True
@@ -784,7 +790,8 @@ class RetrievalMixin:
 
         asked = {" ".join(q.lower().split()) for q in queries}
         chats: Dict[str, Dict[str, Any]] = {}
-        for hit in sorted(hits, key=lambda h: h.get("similarity_score") or 0.0, reverse=True):
+        failed = await asyncio.to_thread(self.failed_recalls.all, login_id) if reliable else set()
+        for hit in recall_service.rank_hits(hits, failed):
             conversation_id = hit.get("conversation_id")
             content = str(hit.get("content") or "").strip()
             if not conversation_id or conversation_id in excluded or not content:
@@ -800,7 +807,7 @@ class RetrievalMixin:
             if is_summary:
                 if not chat["summary"] and past_context.usable_summary({"summary": content}):
                     chat["summary"] = content
-            elif len(chat["snippets"]) < 3 and content not in chat["snippets"]:
+            elif len(chat["snippets"]) < max_snippets and content not in chat["snippets"]:
                 chat["snippets"].append(content)
         records = list(chats.values())[:limit]
         missing = [r["conversation_id"] for r in records if not r["summary"]]
@@ -819,6 +826,32 @@ class RetrievalMixin:
             logger.warning("[PAST_CONTEXT] no summary excerpts: %s", type(exc).__name__)
         logger.info("[PAST_CONTEXT] search by meaning: %d chat(s)", len(records))
         return records, True
+
+    @property
+    def failed_recalls(self) -> recall_service.FailedAttempts:
+        """Noted recall attempts that found nothing (PAST_CONTEXT_RELIABLE_RECALL_ENABLED)."""
+        from app.shared import redis_store
+
+        return recall_service.FailedAttempts(
+            lambda: redis_store.get_redis(), int(getattr(self.config, "past_context_choice_ttl_s", 2592000)))
+
+    async def find_past_chats_by_keywords(
+        self, login_id: str, message: str, current_conversation_id: Optional[str]
+    ) -> List[Dict[str, Any]]:
+        """Earlier chats whose stored messages share words with the message (Redis, then Oracle).
+
+        For what the vector search does not hold, e.g. turns saved while it was down.
+        """
+        from app.features.memory.stores import raw_turn_store as rts
+
+        # Raises when Redis is down: without the deleted ids nothing may be read.
+        deleted = await self.deleted_conversation_ids(login_id)
+        keywords = rts.extract_keywords(message)
+        if not keywords:
+            return []
+        turns = await self._find_raw_turns(
+            login_id, keywords, current_conversation_id, 2 * recall_service.MAX_CHATS, include_current=False)
+        return recall_service.keyword_records([t for t in turns if t["conversation_id"] not in deleted])
 
     async def _with_chats_in_use(
         self, login_id: str, records: List[Dict[str, Any]], hits: Dict[str, Dict[str, Any]],
@@ -842,6 +875,7 @@ class RetrievalMixin:
         if not (self.config.semantic_search_enabled and self.qdrant_client and self.embeddings_client
                 and self.qdrant_client.is_available):
             return None
+        top = ((recall_service.SUMMARY_HITS, recall_service.TURN_HITS) if reliable_recall_enabled() else (8, 12))
         try:
             vectors = await asyncio.gather(
                 *(self.embeddings_client.generate_embedding(q) for q in queries))
@@ -850,7 +884,7 @@ class RetrievalMixin:
                     query_vector=vector, login_id=login_id,
                     exclude_conversation_id=current_conversation_id,
                     top_k=top_k, similarity_threshold=min_score, memory_type=memory_type)
-                for vector in vectors for memory_type, top_k in (("episodic_summary", 8), ("turn", 12))
+                for vector in vectors for memory_type, top_k in (("episodic_summary", top[0]), ("turn", top[1]))
             ))
         except Exception as exc:
             logger.warning("[PAST_CONTEXT] search by meaning failed: %s", type(exc).__name__)
